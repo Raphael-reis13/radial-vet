@@ -1,4 +1,5 @@
 import { buscarTudo } from "./paginacao";
+import { vencimentoPadrao } from "./datas";
 import { carregarConfig, exigirUsuario, intervaloMes, type Atendimento, type Clinica, type Config } from "./dados";
 
 export type StatusFechamento = "rascunho" | "enviado" | "conferido" | "nf_emitida" | "pago";
@@ -68,7 +69,41 @@ export type FechamentoCompleto = {
   projecoes: number;
   /** Atendimentos do mês/clínica lançados depois do fechamento (ainda não incluídos). */
   naoIncluidos: number;
+  /** Relatório de conferência de um mês que ainda não foi fechado (não existe fechamento gravado). */
+  previa?: boolean;
 };
+
+/**
+ * Relatório de cobrança de uma clínica num mês, mesmo sem fechar. Se o mês já foi fechado, usa o fechamento real
+ * (mas lista todos os atendimentos do mês, inclusive os lançados depois).
+ */
+export async function carregarPrevia(clinicaId: string, mes: string): Promise<FechamentoCompleto | null> {
+  const { supabase } = await exigirUsuario();
+  const { inicio, fim } = intervaloMes(mes);
+  const [config, { data: clinica }, atendimentos, { data: real }] = await Promise.all([
+    carregarConfig(),
+    supabase.from("clinicas").select("*").eq("id", clinicaId).maybeSingle(),
+    buscarTudo((de, ate) =>
+      supabase.from("atendimentos").select("*, clinicas(nome), laudistas(nome)")
+        .eq("clinica_id", clinicaId).gte("data", inicio).lte("data", fim)
+        .order("data").order("hora", { nullsFirst: true }).order("id").range(de, ate),
+    ),
+    supabase.from("fechamentos").select("*").eq("clinica_id", clinicaId).eq("mes", mes).maybeSingle(),
+  ]);
+  if (!clinica) return null;
+  const lista = atendimentos as unknown as LinhaAtendimento[];
+  const fechamento: Fechamento = (real as Fechamento | null) ?? {
+    id: "previa", clinica_id: clinicaId, mes, status: "rascunho", numero_nf: null, data_envio_nf: null,
+    data_vencimento: vencimentoPadrao(mes, config.dia_vencimento), data_pagamento: null, valor_pago: null, observacoes: null,
+  };
+  return {
+    fechamento, clinica: clinica as Clinica, config, atendimentos: lista,
+    total: lista.reduce((s, a) => s + Number(a.valor), 0),
+    projecoes: lista.reduce((s, a) => s + a.projecoes, 0),
+    naoIncluidos: 0,
+    previa: !real,
+  };
+}
 
 /** Carrega um fechamento com a clínica, a empresa e todos os atendimentos (sem o limite de 1000). */
 export async function carregarFechamento(id: string): Promise<FechamentoCompleto | null> {

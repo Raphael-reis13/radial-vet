@@ -6,7 +6,8 @@ import { COR_FECHAMENTO, mesValido, nomeMes, STATUS_FECHAMENTO, type Fechamento 
 import { buscarTudo } from "@/lib/paginacao";
 import { carregarRepasses } from "@/lib/repasse";
 import { LinhaClicavel } from "@/components/linha-clicavel";
-import { fecharClinica, fecharLaudistas, fecharTodas, reabrirLaudista } from "./acoes";
+import { dataBR } from "@/lib/dados";
+import { desfazerPagoLaudista, fecharClinica, fecharLaudistas, fecharTodas, pagarLaudista, reabrirLaudista } from "./acoes";
 
 type Linha = { clinica_id: string; valor: number; projecoes: number; fechamento_id: string | null };
 
@@ -22,9 +23,9 @@ export default async function Fechamentos({ searchParams }: { searchParams: Prom
     ),
     supabase.from("fechamentos").select("*").eq("mes", mes),
     supabase.from("clinicas").select("id, nome").order("nome"),
-    supabase.from("fechamentos_laudista").select("laudista_id, qtd, total").eq("mes", mes),
+    supabase.from("fechamentos_laudista").select("*").eq("mes", mes),
   ]);
-  const fechLaudPor = new Map(((fechLaud ?? []) as { laudista_id: string; qtd: number; total: number }[]).map((f) => [f.laudista_id, f]));
+  const fechLaudPor = new Map(((fechLaud ?? []) as { laudista_id: string; qtd: number; total: number; pago?: boolean; data_pagamento?: string | null }[]).map((f) => [f.laudista_id, f]));
 
   const repasse = await carregarRepasses(inicio, fim);
   const totalRepasse = repasse.grupos.reduce((s, g) => s + g.total, 0);
@@ -67,15 +68,16 @@ export default async function Fechamentos({ searchParams }: { searchParams: Prom
             <button className="btn-secundario">Fechar todos os laudistas</button>
           </form>
         )}
+        <Link href={`/fechamentos/cobranca?mes=${mes}`} className="btn-secundario">Cobrança por clínica</Link>
         <a href={`/fechamentos/excel-mes?mes=${mes}`} className="btn-secundario">⬇ Excel geral do mês</a>
         <a href={`/fechamentos/repasse/excel?${periodoQuery}`} className="btn-secundario">⬇ Excel de repasses (laudistas)</a>
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="card"><div className="rotulo">Atendimentos</div><div className="text-xl font-bold">{atendimentos.length}</div><div className="text-xs text-slate-400">{linhas.length} clínica(s)</div></div>
-        <div className="card border-l-4 border-l-emerald-400"><div className="rotulo">A receber das clínicas</div><div className="text-xl font-bold text-marinho">{brl(total)}</div></div>
-        <div className="card border-l-4 border-l-amber-400"><div className="rotulo">A pagar aos laudistas</div><div className="text-xl font-bold text-amber-700">{brl(totalRepasse)}</div><div className="text-xs text-slate-400">{repasse.grupos.length} laudista(s)</div></div>
-        <div className="card"><div className="rotulo">Sobra antes de impostos</div><div className="text-xl font-bold">{brl(total - totalRepasse)}</div><div className="text-xs text-slate-400">recebido − repasses</div></div>
+        <div className="card border-l-4 border-l-emerald-400"><div className="rotulo">Faturado às clínicas</div><div className="text-xl font-bold text-marinho">{brl(total)}</div><div className="text-xs text-slate-400">cobrado no mês (pago ou não)</div></div>
+        <div className="card border-l-4 border-l-amber-400"><div className="rotulo">Repasse aos laudistas</div><div className="text-xl font-bold text-amber-700">{brl(totalRepasse)}</div><div className="text-xs text-slate-400">{repasse.grupos.length} laudista(s) · {[...fechLaudPor.values()].filter((f) => f.pago).length} já pago(s)</div></div>
+        <div className="card"><div className="rotulo">Fica com a empresa</div><div className="text-xl font-bold">{brl(total - totalRepasse)}</div><div className="text-xs text-slate-400">faturado − repasses, antes de impostos e despesas</div></div>
       </div>
 
       <div className="space-y-4">
@@ -151,7 +153,9 @@ export default async function Fechamentos({ searchParams }: { searchParams: Prom
                     <td className="whitespace-nowrap">
                       {fl ? (
                         <>
-                          <span className="selo bg-emerald-100 text-emerald-800">Fechado</span>
+                          {fl.pago
+                            ? <span className="selo bg-emerald-100 text-emerald-800">Pago em {dataBR(fl.data_pagamento)}</span>
+                            : <span className="selo bg-sky-100 text-sky-800">Fechado</span>}
                           {mudou && <span className="selo ml-1 bg-amber-100 text-amber-800">mudou: {g.atendimentos.length - fl.qtd >= 0 ? "+" : ""}{g.atendimentos.length - fl.qtd} laudo(s), {brl(g.total - Number(fl.total))}</span>}
                         </>
                       ) : (
@@ -162,9 +166,21 @@ export default async function Fechamentos({ searchParams }: { searchParams: Prom
                       <div className="flex items-center justify-end gap-1">
                         <form action={fecharLaudistas}>
                           <input type="hidden" name="mes" value={mes} /><input type="hidden" name="laudista_id" value={g.laudista.id} />
-                          {(!fl || mudou) && <button className="btn-primario !px-3 !py-1">{fl ? "Refechar" : "Fechar mês"}</button>}
+                          {(!fl || mudou) && !fl?.pago && <button className="btn-primario !px-3 !py-1">{fl ? "Refechar" : "Fechar mês"}</button>}
                         </form>
-                        {fl && (
+                        {(!fl || !mudou) && !fl?.pago && (
+                          <form action={pagarLaudista}>
+                            <input type="hidden" name="mes" value={mes} /><input type="hidden" name="laudista_id" value={g.laudista.id} />
+                            <button className="btn-primario !px-3 !py-1" title="Marca o repasse deste mês como pago hoje">Marcar pago</button>
+                          </form>
+                        )}
+                        {fl?.pago && (
+                          <form action={desfazerPagoLaudista}>
+                            <input type="hidden" name="mes" value={mes} /><input type="hidden" name="laudista_id" value={g.laudista.id} />
+                            <button className="btn-secundario !px-3 !py-1">Desmarcar pago</button>
+                          </form>
+                        )}
+                        {fl && !fl.pago && (
                           <form action={reabrirLaudista}>
                             <input type="hidden" name="mes" value={mes} /><input type="hidden" name="laudista_id" value={g.laudista.id} />
                             <button className="btn-secundario !px-3 !py-1">Reabrir</button>

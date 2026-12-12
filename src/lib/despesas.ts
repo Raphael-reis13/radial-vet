@@ -10,6 +10,18 @@ export const CATEGORIAS_DESPESA = [
   "Outros",
 ];
 
+/** Ícone de cada categoria (as criadas pela equipe usam o ícone genérico). */
+export function iconeCategoria(nome: string) {
+  const mapa: Record<string, string> = {
+    "Financiamento de máquina": "🏦",
+    "Combustível": "⛽",
+    "Manutenção do carro": "🔧",
+    "Material e insumos": "🧴",
+    "Outros": "📌",
+  };
+  return mapa[nome] ?? "🏷️";
+}
+
 export type Despesa = {
   id: string;
   data: string;

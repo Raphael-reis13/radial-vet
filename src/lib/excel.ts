@@ -111,7 +111,7 @@ export async function gerarExcelFechamento(d: FechamentoCompleto): Promise<Uint8
     pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
   ws.columns = [12, 8, 20, 22, 20, 10, 10, 24, 18, 30, 15].map((width) => ({ width }));
-  faixaMarca(ws, logo, COLS, "FECHAMENTO MENSAL", nomeMes(f.mes));
+  faixaMarca(ws, logo, COLS, d.previa ? "PRÉVIA DE COBRANÇA" : "FECHAMENTO MENSAL", nomeMes(f.mes));
 
   const info: [string, string][] = [
     ["Clínica", clinica.nome],

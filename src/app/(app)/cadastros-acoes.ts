@@ -39,9 +39,12 @@ export async function salvarClinica(_: EstadoCadastro, f: FormData): Promise<Est
     preco_extra: n(f, "preco_extra"),
     preco_ecg: n(f, "preco_ecg"),
   };
-  const { error } = id
-    ? await supabase.from("clinicas").update(registro).eq("id", id)
-    : await supabase.from("clinicas").insert(registro);
+  const comCondicao = { ...registro, condicao_pagamento: t(f, "condicao_pagamento") };
+  const gravar = (r: Record<string, unknown>) =>
+    id ? supabase.from("clinicas").update(r).eq("id", id) : supabase.from("clinicas").insert(r);
+  let { error } = await gravar(comCondicao);
+  // migração 010 ainda não rodada: salva o resto normalmente, sem a condição de pagamento
+  if (error && /condicao_pagamento/i.test(error.message)) ({ error } = await gravar(registro));
   if (error) return { erro: error.code === "23505" ? "Já existe uma clínica com esse nome." : error.message };
   revalidatePath("/", "layout");
   if (f.get("modal") === "1") return { ok: "Clínica cadastrada." };

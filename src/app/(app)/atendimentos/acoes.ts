@@ -131,10 +131,11 @@ export async function salvarAtendimento(_: EstadoForm, f: FormData): Promise<Est
     observacoes: texto(f, "observacoes"),
   };
 
-  const { error } = id
-    ? await supabase.from("atendimentos").update(registro).eq("id", id)
-    : await supabase.from("atendimentos").insert(registro);
+  const { data: salvo, error } = id
+    ? await supabase.from("atendimentos").update(registro).eq("id", id).select("id").single()
+    : await supabase.from("atendimentos").insert(registro).select("id").single();
   if (error) return { erro: "Não foi possível salvar: " + error.message };
+  if (salvo && "status_cobranca" in registro) await registrarDataPagamento(supabase, salvo.id as string, String(registro.status_cobranca));
 
   // região digitada à mão vira opção nas próximas vezes (ignora erro: já existe, ou migração 004 ainda não rodou)
   if (registro.regiao && !REGIOES_PADRAO.includes(registro.regiao)) await supabase.from("regioes").insert({ nome: registro.regiao });
@@ -182,7 +183,21 @@ export async function alterarCobranca(f: FormData) {
   const { data } = await supabase.from("atendimentos").select("fechamento_id").eq("id", id).single();
   if (data?.fechamento_id) return;
   await supabase.from("atendimentos").update({ status_cobranca: status }).eq("id", id);
+  await registrarDataPagamento(supabase, id, status);
   revalidatePath("/", "layout");
+}
+
+/**
+ * Guarda a data em que um atendimento avulso foi pago (para o caixa) e limpa se deixou de estar pago.
+ * Não derruba o salvamento se a migração 010 ainda não foi rodada.
+ */
+async function registrarDataPagamento(supabase: Awaited<ReturnType<typeof exigirUsuario>>["supabase"], id: string, status: string) {
+  try {
+    if (status === "pago") await supabase.from("atendimentos").update({ data_pagamento: hojeISO() }).eq("id", id).is("data_pagamento", null);
+    else await supabase.from("atendimentos").update({ data_pagamento: null }).eq("id", id);
+  } catch {
+    /* sem a coluna: o caixa usa a data do atendimento */
+  }
 }
 
 /** Dados para montar o formulário de novo atendimento dentro da janela (buscados só quando ela abre). */

@@ -7,6 +7,8 @@ import { Indicador } from "@/components/indicador";
 import { AjudaImposto } from "@/components/ajuda-imposto";
 import { estimarDoPeriodo } from "@/lib/imposto-dados";
 import { LinhaClicavel } from "@/components/linha-clicavel";
+import { QuemDeve } from "@/components/quem-deve";
+import { carregarAReceber } from "@/lib/a-receber";
 import { carregarConfig, dataBR, exigirUsuario, hojeISO, intervaloMes, type Atendimento } from "@/lib/dados";
 
 type Linha = Pick<Atendimento, "id" | "data" | "valor" | "valor_laudo" | "projecoes" | "tipo_exame" | "laudo_status" | "status_cobranca" | "animal_nome" | "plantao" | "clinica_id" | "laudista_id"> & {
@@ -35,15 +37,13 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
   const { supabase, perfil } = await exigirUsuario();
 
   const campos = "id, data, valor, valor_laudo, projecoes, tipo_exame, laudo_status, status_cobranca, animal_nome, plantao, clinica_id, laudista_id, clinicas(nome), laudistas(nome)";
-  const [config, doMes, aReceber, totaisDesp] = await Promise.all([
+  const [config, doMes, receber, totaisDesp] = await Promise.all([
     carregarConfig(),
     buscarTudo((de, ate) =>
       supabase.from("atendimentos").select(campos).gte("data", inicio).lte("data", fim)
         .order("data", { ascending: false }).order("id").range(de, ate),
     ),
-    buscarTudo((de, ate) =>
-      supabase.from("atendimentos").select("valor, data").neq("status_cobranca", "pago").order("id").range(de, ate),
-    ),
+    carregarAReceber(supabase, hoje),
     totaisDespesas(supabase, inicio, fim),
   ]);
   const lista = doMes as unknown as Linha[];
@@ -56,7 +56,6 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
   const lucro = faturado - repasse - imposto - despesas;
   const hojeQtd = lista.filter((a) => a.data === hoje);
   const pendentesLaudo = lista.filter((a) => a.laudo_status === "pendente").length;
-  const totalAReceber = aReceber.reduce((s, a) => s + Number(a.valor), 0);
 
   const porClinica = agrupar(lista, (a) => a.clinicas?.nome ?? "—", (a) => a.clinica_id);
   const porLaudista = agrupar(lista, (a) => a.laudistas?.nome ?? "Sem laudista", (a) => a.laudista_id);
@@ -78,15 +77,17 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
         <Indicador href="/configuracoes" rotulo={config.imposto_modo === "fixo" ? `Impostos (${Number(config.aliquota_imposto)}%)` : "Impostos (estimado)"} valor={brl(imposto)}
           detalhe={est.alertaFatorR ? "atenção: Fator R abaixo de 28%" : config.imposto_modo === "fixo" ? "alíquota fixa" : `DAS ${brl(est.das)} + INSS ${brl(est.inss)}`}
           ajuda={<AjudaImposto r={est} modo={config.imposto_modo ?? "simples"} anexo={config.simples_anexo ?? "3"} />} />
-        <Indicador href={`/financeiro?tipo=mes&mes=${mes}`} rotulo="Lucro estimado" valor={brl(lucro)} detalhe="faturado − repasse − impostos − despesas" />
+        <Indicador href={`/financeiro?tipo=mes&mes=${mes}`} rotulo="Lucro previsto" valor={brl(lucro)} detalhe="faturado − repasse − impostos − despesas" />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Indicador href="/atendimentos" rotulo="Hoje" valor={`${hojeQtd.length} atendimento(s)`} detalhe={brl(hojeQtd.reduce((s, a) => s + Number(a.valor), 0))} />
-        <Indicador href="/financeiro" rotulo="A receber (todos os meses, não pagos)" valor={brl(totalAReceber)} />
+        <Indicador href="/financeiro" rotulo="A receber (todos os meses, não pagos)" valor={brl(receber.total)} detalhe={receber.vencido > 0 ? `${brl(receber.vencido)} vencido` : undefined} />
         <Indicador href={`/despesas?mes=${mes}`} rotulo="Despesas operacionais do mês" valor={brl(despesas)}
           detalhe={totaisDesp.total > 0 ? `${brl(totaisDesp.total - totaisDesp.pagas)} ainda a pagar` : undefined} />
       </div>
+
+      <QuemDeve receber={receber} mes={mes} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="card overflow-x-auto p-0">

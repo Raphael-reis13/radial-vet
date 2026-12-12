@@ -60,7 +60,7 @@ export async function gerarPdfFechamento(d: FechamentoCompleto): Promise<Uint8Ar
     const h = 74;
     if (logoImg) p.drawImage(logoImg, { x: M - 6, y: H - 96 + 11, ...tamanhoLogo(logoImg, h) });
     else texto(p, config.empresa_nome, M, H - 56, 18, negrito, rgb(1, 1, 1));
-    direita(p, "FECHAMENTO MENSAL", W - M, H - 44, 15, negrito, TURQUESA);
+    direita(p, d.previa ? "PRÉVIA DE COBRANÇA" : "FECHAMENTO MENSAL", W - M, H - 44, 15, negrito, TURQUESA);
     direita(p, nomeMes(f.mes), W - M, H - 62, 11, normal, rgb(1, 1, 1));
     p.drawRectangle({ x: 0, y: H - 99, width: W, height: 3, color: TURQUESA });
   }

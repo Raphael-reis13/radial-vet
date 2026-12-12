@@ -142,6 +142,36 @@ export async function fecharLaudistas(f: FormData) {
   redirect(`/fechamentos?mes=${mes}`);
 }
 
+/** Marca o repasse do mês como pago ao laudista (fecha o mês dele antes, se ainda não estiver fechado). */
+export async function pagarLaudista(f: FormData) {
+  const { supabase } = await exigirUsuario();
+  const mes = String(f.get("mes"));
+  const laudista = String(f.get("laudista_id"));
+  if (!mesValido(mes)) redirect("/fechamentos");
+  const { inicio, fim } = intervaloMes(mes);
+  const { carregarRepasses } = await import("@/lib/repasse");
+  const g = (await carregarRepasses(inicio, fim, laudista)).grupos[0];
+  if (!g) redirect(`/fechamentos?mes=${mes}`);
+  const { data: existente } = await supabase.from("fechamentos_laudista").select("id").eq("laudista_id", laudista).eq("mes", mes).maybeSingle();
+  if (!existente) {
+    await supabase.from("fechamentos_laudista").insert({ laudista_id: laudista, mes, qtd: g.atendimentos.length, total: g.total });
+  }
+  const { error } = await supabase.from("fechamentos_laudista").update({ pago: true, data_pagamento: hojeISO() }).eq("laudista_id", laudista).eq("mes", mes);
+  if (error) redirect(`/fechamentos?mes=${mes}&erro=${encodeURIComponent("Rode a migração 010 no Supabase. " + error.message)}`);
+  revalidatePath("/", "layout");
+  redirect(`/fechamentos?mes=${mes}`);
+}
+
+/** Desfaz o "pago" do repasse (o mês continua fechado). */
+export async function desfazerPagoLaudista(f: FormData) {
+  const { supabase } = await exigirUsuario();
+  const mes = String(f.get("mes"));
+  const laudista = String(f.get("laudista_id"));
+  await supabase.from("fechamentos_laudista").update({ pago: false, data_pagamento: null }).eq("laudista_id", laudista).eq("mes", mes);
+  revalidatePath("/", "layout");
+  redirect(`/fechamentos?mes=${mes}`);
+}
+
 /** Reabre o mês de um laudista (apaga a foto). */
 export async function reabrirLaudista(f: FormData) {
   const { supabase } = await exigirUsuario();

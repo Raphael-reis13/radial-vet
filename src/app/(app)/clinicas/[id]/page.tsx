@@ -12,7 +12,7 @@ import { excluirClinica } from "../../cadastros-acoes";
 
 type Linha = {
   id: string; data: string; animal_nome: string; tutor_nome: string | null; tipo_exame: "raio_x" | "ecg"; projecoes: number;
-  plantao: boolean; valor: number; status_cobranca: "aberto" | "fechado" | "nf_emitida" | "pago";
+  plantao: boolean; valor: number; valor_laudo: number; status_cobranca: "aberto" | "fechado" | "nf_emitida" | "pago";
 };
 
 export default async function ResumoClinica({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ mes?: string }> }) {
@@ -26,7 +26,7 @@ export default async function ResumoClinica({ params, searchParams }: { params: 
     carregarConfig(),
     supabase.from("clinicas").select("*").eq("id", id).maybeSingle(),
     buscarTudo((a, b) =>
-      supabase.from("atendimentos").select("id, data, animal_nome, tutor_nome, tipo_exame, projecoes, plantao, valor, status_cobranca")
+      supabase.from("atendimentos").select("id, data, animal_nome, tutor_nome, tipo_exame, projecoes, plantao, valor, valor_laudo, status_cobranca")
         .eq("clinica_id", id).gte("data", inicio).lte("data", fim).order("data", { ascending: false }).order("id").range(a, b),
     ),
     supabase.from("fechamentos").select("*").eq("clinica_id", id).eq("mes", mes).maybeSingle(),
@@ -53,6 +53,7 @@ export default async function ResumoClinica({ params, searchParams }: { params: 
             {c.tipo === "domiciliar" && <span className="selo ml-2 bg-sky-100 text-sky-800">Domiciliar</span>}
           </h1>
           <p className="text-sm text-slate-500">{[c.responsavel, c.telefone, c.email].filter(Boolean).join(" · ") || "Sem contato cadastrado"}</p>
+          {c.condicao_pagamento && <p className="text-sm text-slate-500">Paga: <b className="text-slate-700">{c.condicao_pagamento}</b></p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SeletorMes valor={mes} auto />
@@ -79,7 +80,7 @@ export default async function ResumoClinica({ params, searchParams }: { params: 
         ) : (
           <div className="max-h-96 overflow-auto">
             <table className="tabela">
-              <thead><tr><th>Data</th><th>Animal</th><th>Tutor</th><th>Exame</th><th>Cobrança</th><th className="text-right">Valor</th></tr></thead>
+              <thead><tr><th>Data</th><th>Animal</th><th>Tutor</th><th>Exame</th><th>Cobrança</th><th className="text-right">Valor</th><th className="text-right">Laudista</th><th className="text-right">Fica</th></tr></thead>
               <tbody>
                 {lista.map((a) => (
                   <LinhaClicavel key={a.id} href={`/atendimentos/${a.id}`} className="hover:bg-slate-50">
@@ -89,6 +90,8 @@ export default async function ResumoClinica({ params, searchParams }: { params: 
                     <td>{a.tipo_exame === "ecg" ? "ECG" : `${a.projecoes} proj.`}{a.plantao && <span className="selo ml-1 bg-orange-100 text-orange-700">Plantão</span>}</td>
                     <td>{STATUS_COBRANCA[a.status_cobranca]}</td>
                     <td className="text-right font-semibold whitespace-nowrap">{brl(a.valor)}</td>
+                    <td className="text-right whitespace-nowrap text-slate-500">{brl(a.valor_laudo)}</td>
+                    <td className="text-right whitespace-nowrap font-semibold text-emerald-700">{brl(Number(a.valor) - Number(a.valor_laudo))}</td>
                   </LinhaClicavel>
                 ))}
               </tbody>

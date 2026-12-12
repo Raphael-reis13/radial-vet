@@ -49,7 +49,7 @@ export default async function DetalheFechamento({ params }: { params: Promise<{ 
         <div className="card"><div className="rotulo">Atendimentos</div><div className="text-xl font-bold">{atendimentos.length}</div></div>
         <div className="card"><div className="rotulo">Projeções</div><div className="text-xl font-bold">{projecoes}</div></div>
         <div className="card"><div className="rotulo">Total</div><div className="text-xl font-bold text-marinho">{brl(total)}</div></div>
-        <div className="card"><div className="rotulo">Vencimento</div><div className={`text-xl font-bold ${vencido ? "text-red-600" : ""}`}>{f.data_vencimento ? dataBR(f.data_vencimento) : "—"}</div></div>
+        <div className="card"><div className="rotulo">Vencimento</div><div className={`text-xl font-bold ${vencido ? "text-red-600" : ""}`}>{f.data_vencimento ? dataBR(f.data_vencimento) : "—"}</div>{clinica.condicao_pagamento && <div className="text-xs text-slate-400">{clinica.condicao_pagamento}</div>}</div>
       </div>
       {f.status === "pago" && (
         <p className="text-sm text-slate-600">

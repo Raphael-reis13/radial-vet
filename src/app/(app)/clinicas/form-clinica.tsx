@@ -32,6 +32,10 @@ export function FormClinica({ clinica: c, config, modal = false }: { clinica?: C
         <div><label className="rotulo">Responsável</label><input name="responsavel" className="campo" defaultValue={c?.responsavel ?? ""} /></div>
         <div><label className="rotulo">Telefone / WhatsApp</label><input name="telefone" type="tel" className="campo" defaultValue={c?.telefone ?? ""} /></div>
         <div><label className="rotulo">E-mail (para cobrança)</label><input name="email" type="email" className="campo" defaultValue={c?.email ?? ""} /></div>
+        <div className="sm:col-span-2">
+          <label className="rotulo">Como esta clínica paga</label>
+          <input name="condicao_pagamento" className="campo" placeholder="Ex.: Boleto no fim do mês · Pix a cada exame · Fecha dia 25" defaultValue={c?.condicao_pagamento ?? ""} />
+        </div>
         <div className="sm:col-span-2"><label className="rotulo">Endereço</label><input name="endereco" className="campo" defaultValue={c?.endereco ?? ""} /></div>
         <div className="sm:col-span-2"><label className="rotulo">Observações</label><textarea name="observacoes" rows={2} className="campo" defaultValue={c?.observacoes ?? ""} /></div>
         {c && (

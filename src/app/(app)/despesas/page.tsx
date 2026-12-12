@@ -3,7 +3,12 @@ import { brl } from "@/lib/precos";
 import { buscarTudo } from "@/lib/paginacao";
 import { dataBR, exigirUsuario, hojeISO, intervaloMes } from "@/lib/dados";
 import { mesValido, nomeMes } from "@/lib/fechamento";
-import { carregarCategoriasExtras, type Despesa } from "@/lib/despesas";
+import { carregarCategoriasExtras, iconeCategoria, type Despesa } from "@/lib/despesas";
+import { carregarConfig } from "@/lib/dados";
+import { estimarDoPeriodo } from "@/lib/imposto-dados";
+import { carregarCaixa } from "@/lib/caixa";
+import { comparar, separarRecebido } from "@/lib/resumo";
+import { ResultadoCaixa } from "@/components/resultado-caixa";
 import { ModalBotao } from "@/components/modal";
 import { SeletorMes } from "@/components/calendario";
 import { alternarPago } from "./acoes";
@@ -30,6 +35,29 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
     semTabela = true; // migração 003 ainda não foi rodada no Supabase
   }
   const extras = await carregarCategoriasExtras(supabase);
+
+  // Mês anterior (para comparar) e o resultado do mês (faturado, repasse, imposto, caixa)
+  const [anoAtual, mesAtual] = mes.split("-").map(Number);
+  const anterior = new Date(Date.UTC(anoAtual, mesAtual - 2, 1));
+  const mesAnterior = `${anterior.getUTCFullYear()}-${String(anterior.getUTCMonth() + 1).padStart(2, "0")}`;
+  const ant = intervaloMes(mesAnterior);
+  let listaAnterior: Despesa[] = [];
+  try {
+    listaAnterior = (await buscarTudo((de, ate) =>
+      supabase.from("despesas").select("*").gte("data", ant.inicio).lte("data", ant.fim).order("id").range(de, ate),
+    )) as Despesa[];
+  } catch { /* sem tabela: já avisado acima */ }
+  const [config, doMes, caixa] = await Promise.all([
+    carregarConfig(),
+    buscarTudo<{ data: string; valor: number; valor_laudo: number; status_cobranca: string }>((de, ate) =>
+      supabase.from("atendimentos").select("id, data, valor, valor_laudo, status_cobranca").gte("data", inicio).lte("data", fim).order("id").range(de, ate),
+    ),
+    carregarCaixa(supabase, inicio, fim),
+  ]);
+  const faturado = doMes.reduce((s, a) => s + Number(a.valor), 0);
+  const repasse = doMes.reduce((s, a) => s + Number(a.valor_laudo), 0);
+  const { recebido, aReceber: faltaReceber } = separarRecebido(doMes);
+  const imposto = (await estimarDoPeriodo(supabase, config, inicio, fim, doMes)).total;
   const semColunaPago = lista.length > 0 && !("pago" in lista[0]);
 
   // Parcela "3/12": posição da despesa dentro da série mensal e tamanho da série
@@ -55,6 +83,16 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
   const porCategoria = new Map<string, number>();
   for (const d of lista) porCategoria.set(d.categoria, (porCategoria.get(d.categoria) ?? 0) + Number(d.valor));
   const categorias = [...porCategoria.entries()].sort((a, b) => b[1] - a[1]);
+  const totalAnterior = listaAnterior.reduce((s, d) => s + Number(d.valor), 0);
+  const porCategoriaAnterior = new Map<string, number>();
+  for (const d of listaAnterior) porCategoriaAnterior.set(d.categoria, (porCategoriaAnterior.get(d.categoria) ?? 0) + Number(d.valor));
+  const cmpTotal = comparar(total, totalAnterior);
+  /** "▲ 12% vs mês anterior" (despesa maior = vermelho, menor = verde) */
+  const seta = (c: { diferenca: number; percentual: number | null }) =>
+    c.diferenca === 0 ? "igual ao mês anterior"
+    : `${c.diferenca > 0 ? "▲" : "▼"} ${c.percentual !== null ? `${Math.abs(c.percentual)}%` : brl(Math.abs(c.diferenca))} vs mês anterior`;
+  const corSeta = (c: { diferenca: number }) => (c.diferenca > 0 ? "text-red-600" : c.diferenca < 0 ? "text-emerald-600" : "text-slate-400");
+  const lucro = faturado - repasse - imposto - total;
 
   const termo = busca.trim().toLowerCase();
   const visiveis = lista.filter((d) =>
@@ -97,6 +135,7 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
           <div className="rotulo">Total em {nomeMes(mes)}</div>
           <div className="text-2xl font-bold text-red-700">{brl(total)}</div>
           <div className="text-xs text-slate-400">{lista.length} despesa(s)</div>
+          {listaAnterior.length > 0 && <div className={`text-xs font-semibold ${corSeta(cmpTotal)}`}>{seta(cmpTotal)}</div>}
         </div>
         <div className="card border-l-4 border-l-emerald-400">
           <div className="rotulo">Já pagas</div>
@@ -115,17 +154,26 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
         </div>
       </div>
 
+      <ResultadoCaixa faturado={faturado} repasse={repasse} imposto={imposto} despesas={total} lucro={lucro}
+        recebido={recebido} faltaReceber={faltaReceber} caixa={caixa} />
+
       {categorias.length > 0 && (
         <section className="card">
           <h2 className="mb-3 text-sm font-bold text-marinho">Por categoria</h2>
           <ul className="space-y-2">
-            {categorias.map(([nome, v]) => (
-              <li key={nome} className="grid grid-cols-[10rem_1fr_6rem] items-center gap-3 text-sm">
-                <span className="truncate text-slate-600">{nome}</span>
+            {categorias.map(([nome, v]) => {
+              const c = comparar(v, porCategoriaAnterior.get(nome) ?? 0);
+              return (
+              <li key={nome} className="grid grid-cols-[11rem_1fr_6rem_7rem] items-center gap-3 text-sm">
+                <span className="truncate text-slate-600"><span aria-hidden>{iconeCategoria(nome)}</span> {nome}</span>
                 <span className="h-2 overflow-hidden rounded-full bg-slate-100"><span className="block h-full rounded-full bg-turquesa" style={{ width: `${total ? (v / total) * 100 : 0}%` }} /></span>
                 <span className="text-right font-semibold">{brl(v)}</span>
+                <span className={`text-right text-xs font-semibold ${listaAnterior.length ? corSeta(c) : "text-slate-300"}`}>
+                  {listaAnterior.length ? (c.diferenca === 0 ? "=" : `${c.diferenca > 0 ? "▲" : "▼"} ${c.percentual !== null ? `${Math.abs(c.percentual)}%` : "novo"}`) : ""}
+                </span>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </section>
       )}
@@ -160,14 +208,16 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
                       <td className="whitespace-nowrap font-medium text-slate-600">{dataBR(d.data).slice(0, 5)}</td>
                       <td>
                         <span className="font-semibold text-marinho">{d.descricao}</span>
-                        {par && (
-                          <span className="selo ml-2 bg-sky-100 text-sky-800" title="Despesa mensal: parcela deste mês e total de parcelas">
-                            parcela {par.n} de {par.de}
+                        {par ? (
+                          <span className="selo ml-2 bg-violet-100 text-violet-800" title="Despesa mensal: parcela deste mês e total de parcelas">
+                            ↻ Mensal · parcela {par.n} de {par.de}
                           </span>
+                        ) : (
+                          <span className="selo ml-2 bg-slate-100 text-slate-600" title="Despesa que acontece uma vez só">Pontual</span>
                         )}
                         {d.observacoes && <span className="block text-xs text-slate-400">{d.observacoes}</span>}
                       </td>
-                      <td><span className="selo bg-slate-100 text-slate-700">{d.categoria}</span></td>
+                      <td><span className="selo bg-slate-100 text-slate-700"><span aria-hidden>{iconeCategoria(d.categoria)}</span> {d.categoria}</span></td>
                       <td>
                         <form action={alternarPago}>
                           <input type="hidden" name="id" value={d.id} />

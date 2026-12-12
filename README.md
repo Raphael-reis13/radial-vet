@@ -19,6 +19,8 @@ Projeto desenvolvido por **Raphael Reis** como projeto acadêmico e de portfóli
 | **Laudistas** | Cadastro (autônomo ou empresa), valor de repasse por laudo, fechamento do mês com PDF/Excel. |
 | **Financeiro** | Faturamento, repasses, despesas (com recorrência), contas a receber e lucro estimado. |
 | **Impostos** | Estimativa do **Simples Nacional** (Anexos III e V, alíquota efetiva pela receita dos últimos 12 meses, Fator R, INSS do pró-labore). |
+| **A receber** | Painel "quem ainda deve" por clínica, vencidos em destaque, marcar como pago em um clique, prévia de cobrança sem fechar o mês. |
+| **Caixa** | Resultado do período (trabalho feito) separado do caixa (dinheiro que entrou e saiu pela data do pagamento). |
 | **Relatórios** | Por período, clínica, laudista e tipo de exame, com exportação para Excel. |
 | **WhatsApp (V3)** | Lançar atendimento por texto ou áudio, com extração por IA e confirmação antes de gravar. Código pronto; depende da liberação da API da Meta. |
 
@@ -78,7 +80,7 @@ src/
   lib/              regras de negócio (preços, imposto, fechamento, PDF, Excel) e testes
   lib/whatsapp/     fluxo de conversa, extração por IA, transcrição, assinatura da Meta
   lib/supabase/     clientes do Supabase (navegador, servidor, admin)
-supabase/migrations/  001 a 009: esquema do banco, políticas de segurança e funções
+supabase/migrations/  001 a 010: esquema do banco, políticas de segurança e funções
 scripts/              simulador do WhatsApp para testar sem a Meta
 ```
 
@@ -91,7 +93,7 @@ scripts/              simulador do WhatsApp para testar sem a Meta
 
 ### 2. Banco de dados
 1. Crie um projeto no Supabase (de preferência na região de São Paulo).
-2. Em **SQL Editor**, rode **na ordem** os arquivos de `supabase/migrations/`: `001` até `009`.
+2. Em **SQL Editor**, rode **na ordem** os arquivos de `supabase/migrations/`: `001` até `010`.
 3. Em **Authentication → Sign In / Providers → Email**, desligue *Allow new users to sign up*.
 4. Em **Authentication → Users → Add user**, crie o primeiro usuário (marque *Auto Confirm User*). O primeiro usuário vira **administrador**.
 5. Depois do login, em **Ajustes**, cadastre os dados da empresa e envie a **logo** (ela fica guardada no banco, só visível para usuários logados, e é usada no menu, nos PDFs e nos Excels).

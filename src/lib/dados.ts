@@ -29,6 +29,8 @@ export type Clinica = TabelaParcial & {
   telefone: string | null;
   email: string | null;
   observacoes: string | null;
+  /** Como a clínica paga (texto livre): "Pix a cada exame", "Boleto no fim do mês"... Vem da migração 010. */
+  condicao_pagamento?: string | null;
   ativo: boolean;
 };
 
