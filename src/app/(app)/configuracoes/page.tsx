@@ -68,29 +68,29 @@ export default async function Configuracoes() {
             </h3>
           </div>
           <div>
-            <label className="rotulo">Regime</label>
+            <label className="rotulo flex min-h-[2.4rem] items-end">Regime</label>
             <select name="imposto_modo" disabled={!admin} className="campo" defaultValue={config.imposto_modo ?? "simples"}>
               <option value="simples">Simples Nacional</option>
               <option value="fixo">Alíquota fixa</option>
             </select>
           </div>
           <div>
-            <label className="rotulo">Anexo</label>
+            <label className="rotulo flex min-h-[2.4rem] items-end">Anexo</label>
             <select name="simples_anexo" disabled={!admin} className="campo" defaultValue={config.simples_anexo ?? "3"}>
               <option value="3">Anexo III</option>
               <option value="5">Anexo V</option>
             </select>
           </div>
           <div>
-            <label className="rotulo">Pró-labore mensal (R$)</label>
+            <label className="rotulo flex min-h-[2.4rem] items-end">Pró-labore mensal (R$)</label>
             <input name="pro_labore" type="number" step="0.01" min={0} disabled={!admin} className="campo" defaultValue={String(config.pro_labore ?? 0)} />
           </div>
           <div>
-            <label className="rotulo">Faturamento médio antes do sistema (R$/mês)</label>
+            <label className="rotulo flex min-h-[2.4rem] items-end">Faturamento médio antes do sistema (R$/mês)</label>
             <input name="faturamento_mensal_anterior" type="number" step="0.01" min={0} disabled={!admin} className="campo" defaultValue={String(config.faturamento_mensal_anterior ?? 0)} />
           </div>
           <div>
-            <label className="rotulo">Alíquota fixa (%) — só no regime fixo</label>
+            <label className="rotulo flex min-h-[2.4rem] items-end">Alíquota fixa (%) — só no regime fixo</label>
             <input name="aliquota_imposto" type="number" step="0.01" min={0} required disabled={!admin} className="campo" defaultValue={String(config.aliquota_imposto ?? 0)} />
           </div>
           <div className="sm:col-span-2"><label className="rotulo">Empresa</label><input name="empresa_nome" disabled={!admin} className="campo" defaultValue={config.empresa_nome} /></div>

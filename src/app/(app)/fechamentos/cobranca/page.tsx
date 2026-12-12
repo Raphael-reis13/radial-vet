@@ -16,7 +16,7 @@ export default async function Cobranca({ searchParams }: { searchParams: Promise
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Link href="/financeiro" className="text-sm text-slate-500 hover:underline">← Financeiro</Link>
+          <Link href={`/fechamentos?mes=${mes}`} className="text-sm text-slate-500 hover:underline">← Fechamento</Link>
           <h1 className="text-2xl font-bold text-marinho">Cobrança por clínica</h1>
           <p className="text-sm text-slate-500">Veja e baixe o relatório de uma clínica a qualquer momento, sem precisar fechar o mês antes.</p>
         </div>
