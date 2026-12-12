@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { criarClienteNavegador } from "@/lib/supabase/client";
+import { BotaoDemo } from "./botao-demo";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -46,6 +47,7 @@ export default function LoginPage() {
           </button>
           <p className="text-center text-xs text-slate-400">Acesso restrito à equipe Radial Vet.</p>
         </form>
+        <BotaoDemo />
       </div>
     </main>
   );

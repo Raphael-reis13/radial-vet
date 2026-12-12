@@ -6,6 +6,7 @@ import { Navegacao } from "./navegacao";
 import { NovoAtendimentoGlobal, BotaoNovoAtendimento } from "./novo-atendimento";
 import { ModalBotao } from "@/components/modal";
 import { PerfilConteudo } from "./perfil/conteudo";
+import { reiniciarDemo } from "./demo-acoes";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   if (!supabaseConfigurado()) {
@@ -88,6 +89,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </form>
         </div>
       </header>
+
+      {user.anonimo && (
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-100 px-4 py-2 text-sm text-amber-900">
+          <span><b>Modo demonstração.</b> Dados fictícios só seus: mexa à vontade, ninguém mais vê. Ficam guardados por até 7 dias.</span>
+          <form action={reiniciarDemo}><button className="btn-secundario !py-1">↻ Reiniciar dados da demonstração</button></form>
+        </div>
+      )}
 
       <main className="mx-auto max-w-6xl p-4 md:p-8">{children}</main>
 

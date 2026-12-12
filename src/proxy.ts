@@ -27,6 +27,17 @@ export async function proxy(request: NextRequest) {
   const user = data?.claims ?? null;
 
   const publica = request.nextUrl.pathname.startsWith("/login");
+  // O cookie rv_demo (que escolhe o schema da demonstração) sempre acompanha o tipo de login:
+  // visitante anônimo = demo; usuário de verdade = dados reais. Assim um nunca enxerga os dados do outro.
+  const anonimo = (user as { is_anonymous?: boolean } | null)?.is_anonymous === true;
+  const emDemo = request.cookies.get("rv_demo")?.value === "1";
+  if (user && anonimo !== emDemo) {
+    const volta = NextResponse.redirect(request.nextUrl.clone());
+    response.cookies.getAll().forEach((c) => volta.cookies.set(c));
+    if (anonimo) volta.cookies.set("rv_demo", "1", { path: "/", sameSite: "lax" });
+    else volta.cookies.delete("rv_demo");
+    return volta;
+  }
   if (!user && !publica) {
     const destino = request.nextUrl.clone();
     destino.pathname = "/login";

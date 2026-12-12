@@ -80,7 +80,7 @@ src/
   lib/              regras de negócio (preços, imposto, fechamento, PDF, Excel) e testes
   lib/whatsapp/     fluxo de conversa, extração por IA, transcrição, assinatura da Meta
   lib/supabase/     clientes do Supabase (navegador, servidor, admin)
-supabase/migrations/  001 a 010: esquema do banco, políticas de segurança e funções
+supabase/migrations/  001 a 011: esquema do banco, políticas de segurança e funções
 scripts/              simulador do WhatsApp para testar sem a Meta
 ```
 
@@ -93,7 +93,7 @@ scripts/              simulador do WhatsApp para testar sem a Meta
 
 ### 2. Banco de dados
 1. Crie um projeto no Supabase (de preferência na região de São Paulo).
-2. Em **SQL Editor**, rode **na ordem** os arquivos de `supabase/migrations/`: `001` até `010`.
+2. Em **SQL Editor**, rode **na ordem** os arquivos de `supabase/migrations/`: `001` até `011`.
 3. Em **Authentication → Sign In / Providers → Email**, desligue *Allow new users to sign up*.
 4. Em **Authentication → Users → Add user**, crie o primeiro usuário (marque *Auto Confirm User*). O primeiro usuário vira **administrador**.
 5. Depois do login, em **Ajustes**, cadastre os dados da empresa e envie a **logo** (ela fica guardada no banco, só visível para usuários logados, e é usada no menu, nos PDFs e nos Excels).
@@ -119,6 +119,9 @@ Abra http://localhost:3000.
 | `npm run build` | build de produção (confere se está pronto para publicar) |
 
 ---
+
+## Demonstração privada
+O botão **Explorar demonstração** (tela de login) cria um usuário anônimo do Supabase só para aquele visitante e carrega dados fictícios no schema `demo`. Cada visitante tem a própria cópia, protegida por RLS (`dono = auth.uid()`), então vários visitantes ao mesmo tempo não se atrapalham e nenhum alcança os dados reais. O botão "Reiniciar" devolve os dados ao padrão, e demos com mais de 7 dias são apagadas sozinhas. Para ligar: rodar a migração 011, ativar *Allow anonymous sign-ins* e adicionar `demo` em *Exposed schemas* no Supabase.
 
 ## Publicação
 1. Repositório no GitHub.

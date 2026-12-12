@@ -90,7 +90,7 @@ export const exigirUsuario = cache(async () => {
   const { data } = await supabase.auth.getClaims();
   const claims = data?.claims;
   if (!claims) redirect("/login");
-  const user = { id: claims.sub, email: (claims.email as string | undefined) ?? "" };
+  const user = { id: claims.sub, email: (claims.email as string | undefined) ?? "", anonimo: (claims as { is_anonymous?: boolean }).is_anonymous === true };
   type Perfil = { id: string; nome: string; papel: string; ativo: boolean };
   let { data: perfil } = await supabase.from("perfis").select("*").eq("id", user.id).maybeSingle();
   if (!perfil) {
