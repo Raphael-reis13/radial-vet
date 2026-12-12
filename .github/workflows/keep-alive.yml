@@ -1,0 +1,32 @@
+# Mantém o projeto gratuito do Supabase ativo.
+# O plano grátis pausa o projeto depois de ~7 dias sem uso; este agendamento faz uma consulta leve a cada 2 dias.
+name: Keep-alive do Supabase
+
+on:
+  schedule:
+    - cron: "0 12 */2 * *" # a cada 2 dias, ao meio-dia (UTC)
+  workflow_dispatch: # permite rodar na mão: aba Actions > Keep-alive > Run workflow
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar o Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "Faltam os secrets SUPABASE_URL e SUPABASE_ANON_KEY."
+            exit 1
+          fi
+          # Consulta a tabela de configurações com a chave pública. Sem login o banco devolve lista vazia ([]),
+          # o que basta: a requisição chega ao Postgres e conta como atividade.
+          status=$(curl -s -o /dev/null -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/configuracoes?select=id&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          echo "Resposta do Supabase: HTTP $status"
+          if [ "$status" != "200" ]; then
+            exit 1
+          fi
