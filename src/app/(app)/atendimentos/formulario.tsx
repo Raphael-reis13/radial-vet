@@ -3,6 +3,7 @@
 import { useActionState, useMemo, useState } from "react";
 import Link from "next/link";
 import { SeletorData } from "@/components/calendario";
+import { SeletorHora } from "@/components/seletor-hora";
 import { useEffect } from "react";
 import { salvarAtendimento, type EstadoForm } from "./acoes";
 import { GRUPOS_REGIAO, REGIOES_PADRAO } from "@/lib/regioes";
@@ -116,7 +117,7 @@ export function FormularioAtendimento({
         </div>
         <div>
           <label className="rotulo">Horário</label>
-          <input type="time" name="hora" className="campo" defaultValue={a?.hora?.slice(0, 5) ?? ""} />
+          <SeletorHora nome="hora" valor={a?.hora?.slice(0, 5) ?? ""} />
         </div>
         <div>
           <label className="rotulo">Veterinário solicitante</label>
@@ -312,7 +313,7 @@ export function FormularioAtendimento({
       </div>
     </form>
 
-    <Modal aberto={modalLaudista} onFechar={() => setModalLaudista(false)} titulo="Novo laudista" estreito>
+    <Modal aberto={modalLaudista} onFechar={() => setModalLaudista(false)} titulo="Novo laudista" estreito fecharFora={false}>
       <FormAcao acao={salvarLaudista} botao="Cadastrar" aoSalvar={(e) => e.id && setLaudistaId(e.id)} className="grid gap-3 sm:grid-cols-2">
         <CamposLaudista valorPadrao={config.valor_laudo_padrao} />
       </FormAcao>

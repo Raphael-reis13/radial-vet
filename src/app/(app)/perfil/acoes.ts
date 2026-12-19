@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { exigirUsuario } from "@/lib/dados";
+import { gerarCodigo, VALIDADE_CODIGO_MIN } from "@/lib/telegram/puro";
 
 type Estado = { erro?: string; ok?: string };
 
@@ -34,6 +35,28 @@ export async function trocarSenha(_: Estado, f: FormData): Promise<Estado> {
   const { error } = await supabase.auth.updateUser({ password: nova });
   if (error) return { erro: "Não foi possível trocar a senha: " + error.message };
   return { ok: "Senha alterada. Use a nova senha no próximo login." };
+}
+
+/** Telegram: gera um código (vale 15 min) para a pessoa mandar no bot e vincular o chat dela à conta. */
+export async function gerarCodigoTelegram(): Promise<void> {
+  const { supabase, user } = await exigirUsuario();
+  if (user.anonimo) return;
+  await supabase.from("telegram_codigos").delete().eq("usuario_id", user.id);
+  const { error } = await supabase.from("telegram_codigos").insert({
+    codigo: gerarCodigo(),
+    usuario_id: user.id,
+    expira_em: new Date(Date.now() + VALIDADE_CODIGO_MIN * 60_000).toISOString(),
+  });
+  if (error) console.error("[telegram] não gerou código:", error.message);
+  revalidatePath("/", "layout");
+}
+
+/** Telegram: remove o vínculo (o bot deixa de aceitar mensagens desse chat). */
+export async function desvincularTelegram(): Promise<void> {
+  const { supabase, user } = await exigirUsuario();
+  await supabase.from("telegram_vinculos").delete().eq("usuario_id", user.id);
+  await supabase.from("telegram_codigos").delete().eq("usuario_id", user.id);
+  revalidatePath("/", "layout");
 }
 
 /** Apaga os dados do sistema (só administrador). Os usuários e as configurações ficam. */

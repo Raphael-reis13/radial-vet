@@ -2,6 +2,7 @@ import { FormAcao } from "@/components/form-acao";
 import { FormConfirmado } from "@/components/form-confirmado";
 import { salvarPerfil } from "../cadastros-acoes";
 import { trocarEmail, trocarSenha, zerarDados } from "./acoes";
+import { CartaoTelegram } from "./telegram";
 
 /** Conteúdo do perfil: usado na janela do menu lateral e na página /perfil. */
 export function PerfilConteudo({ user, perfil }: { user: { id: string; email: string }; perfil: { nome: string; papel: string } | null }) {
@@ -39,6 +40,8 @@ export function PerfilConteudo({ user, perfil }: { user: { id: string; email: st
           <div><label className="rotulo">Repetir nova senha</label><input name="repetir_senha" type="password" required minLength={8} autoComplete="new-password" className="campo" /></div>
         </FormConfirmado>
       </section>
+
+      <CartaoTelegram />
 
       {admin && (
         <section className="card border-red-200">

@@ -1,11 +1,31 @@
 import "server-only";
+import { gerarComGemini } from "./gemini.ts";
+
+/** Há algum provedor de transcrição configurado? */
+export const transcricaoConfigurada = () => !!(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY);
 
 /**
- * Transcreve áudio em português. Provedor atual: OpenAI (whisper-1), chave em OPENAI_API_KEY.
- * Para trocar de provedor, só esta função muda. Devolve null se não houver chave ou se falhar.
+ * Transcreve áudio em português. Provedor: Gemini (GEMINI_API_KEY, gratuito) se houver chave;
+ * senão OpenAI (whisper-1, OPENAI_API_KEY). Devolve null se não houver chave ou se falhar.
  * `dicas` (nomes de clínicas, laudistas) ajudam o modelo a acertar nomes próprios.
  */
 export async function transcreverAudio(bytes: ArrayBuffer, mime: string, dicas: string[] = []): Promise<string | null> {
+  if (process.env.GEMINI_API_KEY) return transcreverGemini(bytes, mime, dicas);
+  return transcreverOpenAI(bytes, mime, dicas);
+}
+
+async function transcreverGemini(bytes: ArrayBuffer, mime: string, dicas: string[]): Promise<string | null> {
+  const nomes = dicas.length ? ` Nomes que podem aparecer: ${dicas.slice(0, 60).join(", ")}.` : "";
+  const texto = await gerarComGemini({
+    partes: [
+      { text: `Transcreva fielmente este áudio em português do Brasil. É um atendimento veterinário de raio-x.${nomes} Responda apenas com a transcrição, sem comentários. Se não houver fala, responda vazio.` },
+      { inlineData: { mimeType: mime.split(";")[0] || "audio/ogg", data: Buffer.from(bytes).toString("base64") } },
+    ],
+  });
+  return texto;
+}
+
+async function transcreverOpenAI(bytes: ArrayBuffer, mime: string, dicas: string[]): Promise<string | null> {
   const chave = process.env.OPENAI_API_KEY;
   if (!chave) return null;
   try {

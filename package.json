@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test src/lib/*.test.ts src/lib/whatsapp/*.test.ts"
+    "test": "node --test src/lib/*.test.ts src/lib/whatsapp/*.test.ts src/lib/telegram/*.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

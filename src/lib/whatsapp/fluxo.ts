@@ -9,8 +9,9 @@ import { acharPorNome, comandoSimples } from "./texto.ts";
 import { camposFaltando, moeda, rascunhoVazio, textoConfirmacao, type Rascunho } from "./rascunho.ts";
 import { extrairAtendimento, type Extracao } from "./extracao.ts";
 import { baixarMidia, enviarTexto } from "./meta.ts";
-import { transcreverAudio } from "./transcricao.ts";
+import { transcreverAudio, transcricaoConfigurada } from "./transcricao.ts";
 
+/** Mensagem do WhatsApp (como a Meta entregou). */
 export type MensagemRecebida = {
   id: string;
   de: string; // número como a Meta entregou
@@ -19,28 +20,53 @@ export type MensagemRecebida = {
   audioId?: string;
 };
 
+/** Botão de resposta rápida (Telegram). `dado` volta como se a pessoa tivesse escrito aquele texto. */
+export type Botao = { texto: string; dado: string };
+
+/**
+ * Onde a conversa acontece. O WhatsApp e o Telegram só mudam aqui (como enviar, como baixar o áudio,
+ * quem é o usuário); a conversa em si (`conversar`) é a mesma.
+ */
+export type Canal = {
+  origem: "whatsapp" | "telegram";
+  /** Chave do rascunho deste chat (um rascunho por chat). */
+  chave: string;
+  usuarioId: string;
+  enviar: (texto: string, botoes?: Botao[][]) => Promise<void>;
+  baixarAudio: () => Promise<{ bytes: ArrayBuffer; mime: string } | null>;
+};
+
+export type Entrada = { tipo: string; texto?: string };
+
 const VALIDADE_RASCUNHO_MS = 2 * 60 * 60 * 1000; // 2 horas
+const LIMITE_DESFAZER_MS = 24 * 60 * 60 * 1000; // só dá para desfazer pelo bot em até 24 h
 
-const AJUDA = [
-  "*Radial Vet* — como lançar um atendimento:",
-  "Mande texto ou áudio, por exemplo:",
-  "_Vetcenter, hoje, Thor, tutor Douglas, cachorro, 3 projeções, tórax, laudo Marina_",
-  "",
-  "Eu respondo com o resumo e o valor. Responda *SIM* para lançar, *NÃO* para cancelar, ou mande a correção.",
-  "Comandos: *resumo hoje* · *resumo mês*",
-].join("\n");
+const EXEMPLO = "_Vetcenter, hoje, Thor, tutor Douglas, cachorro, 3 projeções, tórax, laudo Marina_";
 
-/** Ponto de entrada: processa uma mensagem recebida. Nunca lança erro. */
+export function textoAjuda(origem: Canal["origem"]): string {
+  return [
+    "*Radial Vet* — como lançar um atendimento:",
+    "Mande texto ou áudio, por exemplo:",
+    EXEMPLO,
+    "",
+    "Eu respondo com o resumo e o valor. Responda *SIM* para lançar, *NÃO* para cancelar, ou mande a correção.",
+    origem === "telegram"
+      ? "Comandos: /resumo (hoje) · /mes · /desfazer (apaga o último lançado por aqui) · /cancelar · /ajuda"
+      : "Comandos: *resumo hoje* · *resumo mês* · *desfazer*",
+  ].join("\n");
+}
+
+/** WhatsApp — ponto de entrada: processa uma mensagem recebida. Nunca lança erro. */
 export async function processarMensagem(msg: MensagemRecebida): Promise<void> {
   try {
-    await processar(msg);
+    await processarWhatsapp(msg);
   } catch (e) {
     console.error("[whatsapp] erro ao processar:", e instanceof Error ? e.stack ?? e.message : e);
     await enviarTexto(msg.de, "Não consegui processar sua mensagem agora. Tente de novo em instantes ou lance pelo sistema.");
   }
 }
 
-async function processar(msg: MensagemRecebida) {
+async function processarWhatsapp(msg: MensagemRecebida) {
   const db = criarClienteAdmin();
 
   // A Meta pode reenviar a mesma mensagem: só processa uma vez.
@@ -59,8 +85,20 @@ async function processar(msg: MensagemRecebida) {
   }
   const { data: perfil } = await db.from("perfis").select("ativo").eq("id", dono.usuario_id).maybeSingle();
   if (!perfil?.ativo) return;
-  const usuarioId = dono.usuario_id as string;
-  const chave = dono.numero as string;
+
+  await conversar(db, {
+    origem: "whatsapp",
+    chave: dono.numero as string,
+    usuarioId: dono.usuario_id as string,
+    enviar: (t) => enviarTexto(msg.de, t),
+    baixarAudio: () => (msg.audioId ? baixarMidia(msg.audioId) : Promise.resolve(null)),
+  }, { tipo: msg.tipo, texto: msg.texto });
+}
+
+/** A conversa em si, igual para qualquer canal: transcreve, interpreta, pede confirmação e lança. */
+export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entrada): Promise<void> {
+  const { usuarioId, chave } = canal;
+  const enviar = canal.enviar;
 
   const [{ data: clinicas }, { data: laudistas }] = await Promise.all([
     db.from("clinicas").select("id, nome").eq("ativo", true).order("nome"),
@@ -70,46 +108,52 @@ async function processar(msg: MensagemRecebida) {
   const listaLaudistas = (laudistas ?? []) as { id: string; nome: string }[];
 
   // Texto da mensagem (transcreve se for áudio)
-  let texto = msg.texto ?? "";
+  let texto = entrada.texto ?? "";
   let veioDeAudio = false;
-  if (msg.tipo === "audio") {
-    const midia = msg.audioId ? await baixarMidia(msg.audioId) : null;
+  if (entrada.tipo === "audio") {
+    const midia = await canal.baixarAudio();
     const transcrito = midia ? await transcreverAudio(midia.bytes, midia.mime, [...listaClinicas, ...listaLaudistas].map((x) => x.nome)) : null;
     if (!transcrito) {
-      await enviarTexto(msg.de, process.env.OPENAI_API_KEY
+      await enviar(transcricaoConfigurada()
         ? "Não consegui entender o áudio. Tente de novo ou mande por texto."
         : "Ainda não consigo ouvir áudio (transcrição não configurada). Mande por texto, por favor.");
       return;
     }
     texto = transcrito;
     veioDeAudio = true;
-  } else if (msg.tipo !== "text") {
-    await enviarTexto(msg.de, "Só entendo texto e áudio. " + AJUDA);
+  } else if (entrada.tipo !== "text") {
+    await enviar("Só entendo texto e áudio. " + textoAjuda(canal.origem));
     return;
   }
   if (!texto.trim()) return;
 
   const hoje = hojeISO();
-  const rascunho = await lerRascunho(db, chave);
-  const comando = veioDeAudio ? null : comandoSimples(texto);
-  // Áudio curto "sim" também vale
-  const cmd = comando ?? (veioDeAudio ? comandoSimples(texto) : null);
 
-  if (cmd === "ajuda") return void (await enviarTexto(msg.de, AJUDA));
-  if (cmd === "resumo_dia") return void (await enviarTexto(msg.de, await resumo(db, hoje, hoje, `hoje (${hoje.split("-").reverse().join("/")})`)));
+  // Botão "Desfazer" de um lançamento (volta como "desfazer:<id>")
+  const botaoDesfazer = texto.match(/^desfazer:([\w-]{8,64})$/);
+  if (botaoDesfazer) return void (await enviar(await desfazer(db, usuarioId, botaoDesfazer[1])));
+
+  const rascunho = await lerRascunho(db, chave);
+  // Um áudio curto dizendo "sim" também vale
+  const cmd = comandoSimples(texto);
+
+  if (cmd === "ajuda") return void (await enviar(textoAjuda(canal.origem)));
+  if (cmd === "resumo_dia") return void (await enviar(await resumo(db, hoje, hoje, `hoje (${hoje.split("-").reverse().join("/")})`)));
   if (cmd === "resumo_mes") {
     const { inicio, fim } = intervaloMes(hoje.slice(0, 7));
-    return void (await enviarTexto(msg.de, await resumo(db, inicio, fim, "o mês")));
+    return void (await enviar(await resumo(db, inicio, fim, "o mês")));
   }
+  if (cmd === "desfazer") return void (await enviar(await desfazer(db, usuarioId)));
   if (cmd === "nao") {
     if (rascunho) await db.from("whatsapp_rascunhos").delete().eq("numero", chave);
-    return void (await enviarTexto(msg.de, rascunho ? "Cancelado. Nada foi lançado." : "Não há nada pendente para cancelar."));
+    return void (await enviar(rascunho ? "Cancelado. Nada foi lançado." : "Não há nada pendente para cancelar."));
   }
   if (cmd === "sim") {
-    if (!rascunho) return void (await enviarTexto(msg.de, "Não há atendimento pendente. Mande os dados do atendimento (ou *ajuda*)."));
+    if (!rascunho) return void (await enviar("Não há atendimento pendente. Mande os dados do atendimento (ou /ajuda)."));
     const falta = camposFaltando(rascunho);
-    if (falta.length) return void (await enviarTexto(msg.de, `Ainda falta: ${falta.join(", ")}. Responda com o que falta.`));
-    return void (await enviarTexto(msg.de, await lancar(db, rascunho, usuarioId, chave)));
+    if (falta.length) return void (await enviar(`Ainda falta: ${falta.join(", ")}. Responda com o que falta.`));
+    const r = await lancar(db, rascunho, canal);
+    return void (await enviar(r.texto, r.id ? [[{ texto: "↩️ Desfazer", dado: `desfazer:${r.id}` }]] : undefined));
   }
 
   // Mensagem livre: a IA extrai os campos
@@ -120,9 +164,9 @@ async function processar(msg: MensagemRecebida) {
     rascunho,
   });
   if (!ext) {
-    return void (await enviarTexto(msg.de, "Não consegui interpretar a mensagem. Tente de novo ou mande *ajuda*."));
+    return void (await enviar("Não consegui interpretar a mensagem. Tente de novo ou mande /ajuda."));
   }
-  if (!ext.fala_de_atendimento) return void (await enviarTexto(msg.de, AJUDA));
+  if (!ext.fala_de_atendimento) return void (await enviar(textoAjuda(canal.origem)));
 
   const base = rascunho && !ext.novo_atendimento ? rascunho : rascunhoVazio();
   const novo = mesclar(base, ext, listaClinicas, listaLaudistas);
@@ -132,7 +176,13 @@ async function processar(msg: MensagemRecebida) {
 
   const valor = await calcularValorDoRascunho(db, novo);
   const eco = veioDeAudio ? `🎙️ Entendi: _"${texto}"_\n\n` : "";
-  await enviarTexto(msg.de, eco + textoConfirmacao(novo, valor, hoje));
+  const completo = camposFaltando(novo).length === 0;
+  await enviar(
+    eco + textoConfirmacao(novo, valor, hoje),
+    completo
+      ? [[{ texto: "✅ Lançar", dado: "sim" }, { texto: "❌ Cancelar", dado: "nao" }]]
+      : [[{ texto: "❌ Cancelar", dado: "nao" }]],
+  );
 }
 
 /** Junta o que a IA achou nesta mensagem ao rascunho (só sobrescreve o que veio preenchido). */
@@ -196,16 +246,16 @@ async function calcularValorDoRascunho(db: SupabaseClient, r: Rascunho): Promise
 }
 
 /** Grava o atendimento (mesmas regras da tela: valor pela tabela da clínica e repasse do laudista). */
-async function lancar(db: SupabaseClient, r: Rascunho, usuarioId: string, chave: string): Promise<string> {
+async function lancar(db: SupabaseClient, r: Rascunho, canal: Canal): Promise<{ texto: string; id?: string }> {
   const valor = await calcularValorDoRascunho(db, r);
-  if (valor === null) return "Não consegui calcular o valor. Confira clínica e projeções.";
+  if (valor === null) return { texto: "Não consegui calcular o valor. Confira clínica e projeções." };
   let valorLaudo = 0;
   if (r.laudista_id) {
     const { data: l } = await db.from("laudistas").select("valor_laudo").eq("id", r.laudista_id).single();
     valorLaudo = Number(l?.valor_laudo ?? 0);
   }
   const agora = new Date().toLocaleTimeString("sv-SE", { timeZone: "America/Sao_Paulo" });
-  const { error } = await db.from("atendimentos").insert({
+  const { data, error } = await db.from("atendimentos").insert({
     data: r.data ?? hojeISO(),
     hora: agora,
     clinica_id: r.clinica_id,
@@ -223,15 +273,43 @@ async function lancar(db: SupabaseClient, r: Rascunho, usuarioId: string, chave:
     laudista_id: r.laudista_id,
     valor_laudo: valorLaudo,
     observacoes: r.observacoes,
-    origem: "whatsapp",
-    criado_por: usuarioId,
-  });
+    origem: canal.origem,
+    criado_por: canal.usuarioId,
+  }).select("id").single();
   if (error) {
-    console.error("[whatsapp] erro ao lançar:", error.message);
-    return "Não consegui salvar o atendimento. Tente de novo ou lance pelo sistema.";
+    console.error(`[${canal.origem}] erro ao lançar:`, error.message);
+    return { texto: "Não consegui salvar o atendimento. Tente de novo ou lance pelo sistema." };
   }
-  await db.from("whatsapp_rascunhos").delete().eq("numero", chave);
-  return `✅ Lançado: ${r.animal} · ${r.clinica_nome} · ${moeda(valor)}.\nPode mandar o próximo.`;
+  await db.from("whatsapp_rascunhos").delete().eq("numero", canal.chave);
+  return { texto: `✅ Lançado: ${r.animal} · ${r.clinica_nome} · ${moeda(valor)}.\nPode mandar o próximo.`, id: (data as { id: string }).id };
+}
+
+/**
+ * Apaga um atendimento lançado por WhatsApp/Telegram: o último do usuário, ou o `id` do botão.
+ * Só vale para o que o próprio usuário lançou pelo bot, em até 24 h e antes de entrar em fechamento.
+ */
+async function desfazer(db: SupabaseClient, usuarioId: string, id?: string): Promise<string> {
+  let q = db
+    .from("atendimentos")
+    .select("id, animal_nome, valor, fechamento_id, status_cobranca, criado_em, clinicas(nome)")
+    .eq("criado_por", usuarioId)
+    .in("origem", ["whatsapp", "telegram"]);
+  q = id ? q.eq("id", id) : q.order("criado_em", { ascending: false }).limit(1);
+  const { data } = await q;
+  const a = (data ?? [])[0] as unknown as
+    | { id: string; animal_nome: string; valor: number; fechamento_id: string | null; status_cobranca: string; criado_em: string; clinicas: { nome: string } | null }
+    | undefined;
+  if (!a) return id ? "Esse atendimento já foi desfeito (ou não existe mais)." : "Não encontrei nenhum atendimento lançado por aqui para desfazer.";
+  if (Date.now() - new Date(a.criado_em).getTime() > LIMITE_DESFAZER_MS)
+    return `Já passou de 24 h desde o lançamento de ${a.animal_nome}. Para apagar, use o sistema.`;
+  if (a.fechamento_id || a.status_cobranca !== "aberto")
+    return `${a.animal_nome} já entrou em um fechamento. Para alterar, use o sistema.`;
+  const { error } = await db.from("atendimentos").delete().eq("id", a.id);
+  if (error) {
+    console.error("[desfazer] erro:", error.message);
+    return "Não consegui desfazer agora. Tente pelo sistema.";
+  }
+  return `↩️ Desfeito: ${a.animal_nome} · ${a.clinicas?.nome ?? "—"} · ${moeda(Number(a.valor))}.`;
 }
 
 /** Resumo de um período por comando ("resumo hoje" / "resumo mês"). */

@@ -9,7 +9,7 @@ export function normalizar(t: string): string {
     .trim();
 }
 
-export type Comando = "sim" | "nao" | "resumo_dia" | "resumo_mes" | "ajuda" | null;
+export type Comando = "sim" | "nao" | "resumo_dia" | "resumo_mes" | "ajuda" | "desfazer" | null;
 
 /** Comandos curtos que não precisam de IA. */
 export function comandoSimples(texto: string): Comando {
@@ -18,7 +18,8 @@ export function comandoSimples(texto: string): Comando {
   if (["nao", "n", "cancelar", "cancela", "cancelado", "descartar", "esquece"].includes(n)) return "nao";
   if (["resumo", "resumo hoje", "resumo dia", "resumo do dia", "hoje"].includes(n)) return "resumo_dia";
   if (["resumo mes", "resumo do mes", "resumo mensal", "mes"].includes(n)) return "resumo_mes";
-  if (["ajuda", "help", "menu", "oi", "ola"].includes(n)) return "ajuda";
+  if (["ajuda", "help", "menu", "oi", "ola", "start", "comecar"].includes(n)) return "ajuda";
+  if (["desfazer", "desfaz", "desfazer ultimo", "apagar ultimo", "cancelar ultimo"].includes(n)) return "desfazer";
   return null;
 }
 

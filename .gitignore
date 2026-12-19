@@ -64,3 +64,5 @@ scripts/gerar-testes-pdf.mjs
 *.csv
 *.sql.bak
 .claude/
+TESTES-DEMO.md
+TESTES-DEMO.pdf

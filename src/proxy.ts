@@ -3,8 +3,8 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // Roda antes de cada página: renova a sessão e manda para /login quem não estiver logado.
 export async function proxy(request: NextRequest) {
-  // O webhook do WhatsApp é chamado pela Meta (sem login): a rota confere a assinatura por conta própria.
-  if (request.nextUrl.pathname.startsWith("/api/whatsapp")) return NextResponse.next();
+  // Os webhooks do WhatsApp (Meta) e do Telegram são chamados sem login: cada rota confere a própria assinatura/segredo.
+  if (request.nextUrl.pathname.startsWith("/api/whatsapp") || request.nextUrl.pathname.startsWith("/api/telegram")) return NextResponse.next();
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

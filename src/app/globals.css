@@ -75,6 +75,34 @@ color: #0f1b2d;
   background: transparent;
 }
 
+/* Mini barra de rolagem sempre visível no seletor de horário (fácil de arrastar no notebook) */
+.barra-hora {
+  overflow-y: scroll;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.barra-hora::-webkit-scrollbar {
+  width: 8px;
+}
+.barra-hora::-webkit-scrollbar-track {
+  background: #eef2f6;
+  border-radius: 999px;
+}
+.barra-hora::-webkit-scrollbar-thumb {
+  background: #2bb8bb;
+  border-radius: 999px;
+  border: 1px solid #eef2f6;
+}
+.barra-hora::-webkit-scrollbar-thumb:hover {
+  background: #0a2647;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .barra-hora {
+    scrollbar-width: thin;
+    scrollbar-color: #2bb8bb #eef2f6;
+  }
+}
+
 /* ---------- Janela (modal) ---------- */
 dialog.modal {
   margin: auto;

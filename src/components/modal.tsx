@@ -6,10 +6,19 @@ const FecharCtx = createContext<(() => void) | null>(null);
 /** Dentro de um Modal, devolve a função que fecha a janela (ou null fora de um). */
 export const useFecharModal = () => useContext(FecharCtx);
 
-/** Janela sobre a tela (usa o <dialog> do navegador: Esc fecha, foco fica preso dentro). */
+/** Janela sobre a tela (usa o <dialog> do navegador: foco fica preso dentro). */
 export function Modal({
-  aberto, onFechar, titulo, children, estreito = false, largo = false,
-}: { aberto: boolean; onFechar: () => void; titulo: string; children: React.ReactNode; estreito?: boolean; largo?: boolean }) {
+  aberto, onFechar, titulo, children, estreito = false, largo = false, fecharFora = true,
+}: {
+  aberto: boolean;
+  onFechar: () => void;
+  titulo: string;
+  children: React.ReactNode;
+  estreito?: boolean;
+  largo?: boolean;
+  /** Quando false, clicar fora (ou apertar Esc) não fecha a janela — só pelo botão X ou ação interna. */
+  fecharFora?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   // Só fecha ao clicar no fundo se o clique COMEÇOU e TERMINOU no fundo. Selecionar/arrastar texto
   // dentro de um campo e soltar fora da janela gera um "click" no fundo e não deve fechar.
@@ -26,10 +35,11 @@ export function Modal({
       ref={ref}
       className="modal"
       style={estreito ? { width: "min(28rem, calc(100vw - 1.5rem))" } : largo ? { width: "min(56rem, calc(100vw - 1.5rem))" } : undefined}
+      onCancel={(e) => { if (!fecharFora) e.preventDefault(); }}
       onClose={onFechar}
-      onMouseDown={(e) => { comecouNoFundo.current = e.target === ref.current; }}
+      onMouseDown={(e) => { comecouNoFundo.current = fecharFora && e.target === ref.current; }}
       onClick={(e) => {
-        if (e.target === ref.current && comecouNoFundo.current) onFechar();
+        if (fecharFora && e.target === ref.current && comecouNoFundo.current) onFechar();
         comecouNoFundo.current = false;
       }}
     >
@@ -50,13 +60,13 @@ export function Modal({
 
 /** Botão que abre uma janela com o conteúdo dentro (para usar em páginas do servidor). */
 export function ModalBotao({
-  rotulo, titulo, children, classe = "btn-primario", estreito,
-}: { rotulo: React.ReactNode; titulo: string; children: React.ReactNode; classe?: string; estreito?: boolean }) {
+  rotulo, titulo, children, classe = "btn-primario", estreito, fecharFora = true,
+}: { rotulo: React.ReactNode; titulo: string; children: React.ReactNode; classe?: string; estreito?: boolean; fecharFora?: boolean }) {
   const [aberto, setAberto] = useState(false);
   return (
     <>
       <button type="button" className={classe} onClick={() => setAberto(true)}>{rotulo}</button>
-      <Modal aberto={aberto} onFechar={() => setAberto(false)} titulo={titulo} estreito={estreito}>{children}</Modal>
+      <Modal aberto={aberto} onFechar={() => setAberto(false)} titulo={titulo} estreito={estreito} fecharFora={fecharFora}>{children}</Modal>
     </>
   );
 }

@@ -72,7 +72,7 @@ export function NovoAtendimentoGlobal() {
         </button>
       )}
 
-      <Modal aberto={aberto} onFechar={() => setAberto(false)} titulo="Novo atendimento" largo>
+      <Modal aberto={aberto} onFechar={() => setAberto(false)} titulo="Novo atendimento" largo fecharFora={false}>
         {salvos > 0 && (
           <p className="mb-3 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">
             {salvos === 1 ? "Atendimento salvo." : `${salvos} atendimentos salvos.`} Pode lançar o próximo.

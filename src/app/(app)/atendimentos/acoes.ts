@@ -150,6 +150,7 @@ export async function excluirAtendimento(f: FormData) {
   const id = String(f.get("id"));
   await supabase.from("atendimentos").delete().eq("id", id);
   revalidatePath("/", "layout");
+  if (f.get("modal") === "1") return;
   redirect("/atendimentos");
 }
 

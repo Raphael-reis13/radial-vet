@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Modal, useFecharModal } from "@/components/modal";
-import { alterarCobranca, alterarLaudo } from "./acoes";
+import { BotaoExcluir } from "@/components/botao-excluir";
+import { alterarCobranca, alterarLaudo, excluirAtendimento } from "./acoes";
 
 const COBRANCA: Record<string, string> = { aberto: "Em aberto", fechado: "Fechado", nf_emitida: "NF emitida", pago: "Pago" };
 
-function Corpo({ id, laudo, cobranca, noFechamento }: { id: string; laudo: string; cobranca: string; noFechamento: boolean }) {
+function Corpo({ id, nome, laudo, cobranca, noFechamento }: { id: string; nome: string; laudo: string; cobranca: string; noFechamento: boolean }) {
   const fechar = useFecharModal();
   const executar = (acao: (f: FormData) => Promise<void>) => async (f: FormData) => {
     await acao(f);
@@ -51,8 +52,13 @@ function Corpo({ id, laudo, cobranca, noFechamento }: { id: string; laudo: strin
 
       <hr className="border-slate-100" />
 
-      <div className="flex justify-end">
-        <Link href={`/atendimentos/${id}`} className="btn-secundario">Abrir / editar todos os dados</Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <form action={executar(excluirAtendimento)}>
+          <input type="hidden" name="id" value={id} />
+          <input type="hidden" name="modal" value="1" />
+          <BotaoExcluir mensagem={`Excluir o atendimento de ${nome}?`} />
+        </form>
+        <Link href={`/atendimentos/${id}`} className="btn-secundario ml-auto">Abrir / editar todos os dados</Link>
       </div>
     </div>
   );
@@ -66,7 +72,7 @@ export function OpcoesAtendimento(props: { id: string; nome: string; laudo: stri
       <button type="button" onClick={() => setAberto(true)} title="Opções" aria-label={`Opções de ${props.nome}`}
         className="rounded-lg px-2 py-1 text-lg leading-none text-slate-500 hover:bg-slate-100">⋯</button>
       <Modal aberto={aberto} onFechar={() => setAberto(false)} titulo={props.nome} estreito>
-        <Corpo id={props.id} laudo={props.laudo} cobranca={props.cobranca} noFechamento={props.noFechamento} />
+        <Corpo id={props.id} nome={props.nome} laudo={props.laudo} cobranca={props.cobranca} noFechamento={props.noFechamento} />
       </Modal>
     </>
   );
