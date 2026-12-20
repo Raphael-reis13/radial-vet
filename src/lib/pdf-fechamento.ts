@@ -30,6 +30,20 @@ export function tamanhoLogo(img: PDFImage, h: number) {
   return { width: altura * proporcao, height: altura };
 }
 
+/** Quebra o texto em linhas que cabem em `largura` (por palavras). */
+export function quebrar(texto: string, fonte: PDFFont, tam: number, largura: number): string[] {
+  const palavras = limpa(texto).split(" ").filter(Boolean);
+  const linhas: string[] = [];
+  let atual = "";
+  for (const palavra of palavras) {
+    const teste = atual ? atual + " " + palavra : palavra;
+    if (atual && fonte.widthOfTextAtSize(teste, tam) > largura) { linhas.push(atual); atual = palavra; }
+    else atual = teste;
+  }
+  if (atual) linhas.push(atual);
+  return linhas;
+}
+
 export function cortar(texto: string, fonte: PDFFont, tam: number, largura: number) {
   let t = limpa(texto);
   if (fonte.widthOfTextAtSize(t, tam) <= largura) return t;
@@ -183,31 +197,59 @@ export async function gerarPdfFechamento(d: FechamentoCompleto, opcoes: { formas
   direita(p, brl(pagamento.pendente), W - M - 12, y - 54, 15, negrito, rgb(1, 1, 1));
   y -= 88;
 
-  // ---- Como pagar: só quando ainda há valor pendente e alguma forma foi escolhida ----
-  const blocos = pagamento.pendente > 0 ? blocosDeForma(opcoes.formas ?? lerFormas(undefined, config), config) : [];
-  if (blocos.length > 0) {
-    const contato = config.empresa_email || config.empresa_telefone;
-    const altura = 40 + blocos.reduce((s, b) => s + 16 + b.linhas.length * 15 + 8, 0) + (contato ? 16 : 0);
+  // ---- Dados para pagamento + aviso contra golpes: só quando ainda há valor pendente e alguma forma foi escolhida ----
+  type Item = { t: string; tam: number; fonte: PDFFont; cor: ReturnType<typeof rgb>; passo: number; recuo?: number; dir?: string };
+  const largura = W - 2 * M - 36;
+  const referencia = `${clinica.nome} · ${nomeMes(f.mes)}`;
+  const blocos = pagamento.pendente > 0 ? blocosDeForma(opcoes.formas ?? lerFormas(undefined, config), config, referencia) : [];
+
+  function caixa(itens: Item[], fundo: ReturnType<typeof rgb>, barra: ReturnType<typeof rgb>) {
+    const altura = itens.reduce((acc, i) => acc + i.passo, 0) + 22;
     if (y - altura < BASE) ({ p, y } = novaPagina(false));
-    p.drawRectangle({ x: M, y: y - altura, width: W - 2 * M, height: altura, color: FUNDO });
-    p.drawRectangle({ x: M, y: y - altura, width: 4, height: altura, color: TURQUESA });
-    texto(p, "COMO PAGAR", M + 18, y - 18, 11, negrito, MARINHO);
-    const resumoPagar = `Valor: ${brl(pagamento.pendente)}${f.data_vencimento ? ` · Vencimento: ${dataBR(f.data_vencimento)}` : ""}`;
-    direita(p, resumoPagar, W - M - 14, y - 18, 10, negrito, MARINHO);
-    let yy = y - 40;
-    for (const b of blocos) {
-      texto(p, b.titulo.toUpperCase(), M + 18, yy, 8, negrito, TURQUESA);
-      yy -= 16;
-      for (const linha of b.linhas) {
-        // a chave Pix é o dado que a pessoa copia: maior e em negrito
-        if (b.forma === "pix") texto(p, cortar(linha, negrito, 13, W - 2 * M - 40), M + 18, yy, 13, negrito, MARINHO);
-        else texto(p, cortar(linha, normal, 10, W - 2 * M - 40), M + 18, yy, 10, normal, TEXTO);
-        yy -= 15;
-      }
-      yy -= 8;
+    p.drawRectangle({ x: M, y: y - altura, width: W - 2 * M, height: altura, color: fundo });
+    p.drawRectangle({ x: M, y: y - altura, width: 4, height: altura, color: barra });
+    let yy = y - 16;
+    for (const i of itens) {
+      texto(p, i.t, M + 18 + (i.recuo ?? 0), yy, i.tam, i.fonte, i.cor);
+      if (i.dir) direita(p, i.dir, W - M - 14, yy, i.tam, i.fonte, i.cor);
+      yy -= i.passo;
     }
-    if (contato) texto(p, cortar(`Depois de pagar, envie o comprovante para ${contato}.`, normal, 8, W - 2 * M - 40), M + 18, yy + 2, 8, normal, CINZA);
-    y -= altura + 14;
+    y -= altura + 12;
+  }
+  /** Parágrafo com marcador, quebrado em linhas que cabem na caixa. */
+  const paragrafo = (t: string, tam: number, cor: ReturnType<typeof rgb>, passo: number): Item[] =>
+    quebrar(t, normal, tam, largura - 10).map((linha, k) => ({ t: (k === 0 ? "•  " : "") + linha, tam, fonte: normal, cor, passo, recuo: k === 0 ? 0 : 9 }));
+
+  if (blocos.length > 0) {
+    const favorecido = [config.empresa_nome, config.empresa_cnpj && `CNPJ ${config.empresa_cnpj}`].filter(Boolean).join(" · ");
+    const contato = config.empresa_email || config.empresa_telefone;
+    const itens: Item[] = [{
+      t: "DADOS PARA PAGAMENTO", tam: 11, fonte: negrito, cor: MARINHO, passo: 17,
+      dir: `Valor: ${brl(pagamento.pendente)}${f.data_vencimento ? ` · Vencimento: ${dataBR(f.data_vencimento)}` : ""}`,
+    }];
+    if (favorecido) itens.push({ t: `Favorecido: ${favorecido}`, tam: 9, fonte: negrito, cor: TEXTO, passo: 18 });
+    blocos.forEach((b) => {
+      itens.push({ t: b.titulo.toUpperCase(), tam: 8, fonte: negrito, cor: TURQUESA, passo: 15 });
+      for (const linha of b.linhas) {
+        if (b.forma === "pix") itens.push({ t: cortar(linha, negrito, 13, largura), tam: 13, fonte: negrito, cor: MARINHO, passo: 17 }); // a chave é o que a pessoa copia
+        else for (const l of quebrar(linha, normal, 10, largura)) itens.push({ t: l, tam: 10, fonte: normal, cor: TEXTO, passo: 14 });
+      }
+      for (const ins of b.instrucoes) itens.push(...paragrafo(ins, 8, CINZA, 11));
+      itens[itens.length - 1].passo += 8;
+    });
+    if (contato) itens.push({ t: cortar(`Depois de pagar, envie o comprovante para ${contato}.`, normal, 8, largura), tam: 8, fonte: normal, cor: CINZA, passo: 11 });
+    caixa(itens, FUNDO, TURQUESA);
+
+    // Aviso contra golpes
+    const canais = [config.empresa_telefone && `telefone/WhatsApp ${config.empresa_telefone}`, config.empresa_email && `e-mail ${config.empresa_email}`].filter(Boolean).join(" e ");
+    const aviso: Item[] = [{ t: "ATENÇÃO: PROTEJA-SE DE GOLPES", tam: 9.5, fonte: negrito, cor: AMBAR, passo: 15 }];
+    for (const t of [
+      `Os dados de pagamento da ${config.empresa_nome} só são válidos quando enviados pelos canais oficiais: ${canais || "nossos canais de atendimento"}.`,
+      "Desconfie de mensagens, e-mails ou ligações de outros números ou endereços que peçam pagamento em outra conta ou chave Pix, ou que informem mudança de dados bancários.",
+      "Em caso de dúvida, não pague: confirme pelo telefone ou e-mail oficial antes de efetuar o pagamento.",
+      "Nunca informe senhas ou códigos de segurança por mensagem e não clique em links desconhecidos.",
+    ]) aviso.push(...paragrafo(t, 8.5, TEXTO, 11.5));
+    caixa(aviso, rgb(1, 0.97, 0.9), AMBAR);
   }
 
   const notas: string[] = [];

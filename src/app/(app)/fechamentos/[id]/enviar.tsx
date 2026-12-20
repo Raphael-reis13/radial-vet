@@ -36,7 +36,7 @@ export function EnviarFechamento(p: Props) {
     `Olá! Segue o fechamento de ${p.mes} da ${p.clinica} (${p.empresa}).\n` +
     `${p.totalRotulo}: ${p.total}` +
     (p.vencimento ? `\nVencimento: ${p.vencimento}` : "") +
-    (p.comoPagar.length ? `\nComo pagar:\n${p.comoPagar.join("\n")}` : "") +
+    (p.comoPagar.length ? `\nDados para pagamento:\n${p.comoPagar.join("\n")}` : "") +
     `\nSe notar qualquer divergência, é só me avisar. Obrigado!`;
 
   async function pegarPdf() {

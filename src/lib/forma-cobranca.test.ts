@@ -25,3 +25,14 @@ test("blocos: forma sem dados fica de fora", () => {
   assert.deepEqual(blocosDeForma(["pix", "transferencia"], {}), []);
   assert.deepEqual(textoFormas(["pix"], empresa), ["Pix: 12.345.678/0001-90"]);
 });
+
+test("instruções: favorecido, identificação do pagamento e regras do boleto", () => {
+  const dados = { ...empresa, empresa_nome: "Radial Vet", empresa_cnpj: "11.111.111/0001-11" };
+  const [pix, , boleto] = blocosDeForma(["pix", "transferencia", "boleto"], dados, "Vetcenter · Dezembro de 2026");
+  assert.match(pix.instrucoes.join(" "), /Radial Vet · CNPJ 11\.111\.111\/0001-11/);
+  assert.match(pix.instrucoes.join(" "), /Identifique o pagamento como: Vetcenter · Dezembro de 2026/);
+  assert.equal(boleto.instrucoes.length, 3);
+  assert.match(boleto.instrucoes.join(" "), /3 dias úteis/);
+  // sem referência e sem dados da empresa, ainda orienta a conferir o recebedor
+  assert.match(blocosDeForma(["pix"], { chave_pix: "x" })[0].instrucoes[0], /confira o nome do recebedor/);
+});

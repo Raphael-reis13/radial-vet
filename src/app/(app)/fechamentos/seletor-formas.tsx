@@ -23,7 +23,7 @@ export function SeletorFormas({ atuais, semDados }: { atuais: FormaCobranca[]; s
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span className="text-sm font-semibold text-marinho">Como pagar (aparece no PDF):</span>
+        <span className="text-sm font-semibold text-marinho">Dados para pagamento (aparecem no PDF):</span>
         {FORMAS_COBRANCA.map((f) => (
           <label key={f.id} className="flex cursor-pointer items-center gap-1.5 text-sm">
             <input type="checkbox" checked={atuais.includes(f.id)} onChange={() => alternar(f.id)} className="h-4 w-4 accent-turquesa" />

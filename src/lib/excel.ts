@@ -121,7 +121,7 @@ export async function gerarExcelFechamento(d: FechamentoCompleto, opcoes: { form
     ["Vencimento", f.data_vencimento ? dataBR(f.data_vencimento) : "—"],
     ["Nota fiscal", f.numero_nf ? "Nº " + f.numero_nf : "—"],
     ["Emitido por", [config.empresa_nome, config.empresa_cnpj && "CNPJ " + config.empresa_cnpj].filter(Boolean).join(" · ")],
-    ["Como pagar", textoFormas(opcoes.formas ?? lerFormas(undefined, config), config).join("  |  ") || "—"],
+    ["Dados para pagamento", textoFormas(opcoes.formas ?? lerFormas(undefined, config), config).join("  |  ") || "—"],
   ];
   info.forEach(([rotulo, valor], i) => {
     const r = 7 + i;
