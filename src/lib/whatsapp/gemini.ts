@@ -15,17 +15,25 @@ export async function gerarComGemini(p: { sistema?: string; partes: ParteGemini[
   const chave = process.env.GEMINI_API_KEY;
   if (!chave) return null;
   try {
-    const r = await fetch(`${BASE}/${modeloGemini()}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": chave, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...(p.sistema ? { systemInstruction: { parts: [{ text: p.sistema }] } } : {}),
-        contents: [{ role: "user", parts: p.partes }],
-        generationConfig: { temperature: 0, ...(p.json ? { responseMimeType: "application/json" } : {}) },
-      }),
+    const corpoEnvio = JSON.stringify({
+      ...(p.sistema ? { systemInstruction: { parts: [{ text: p.sistema }] } } : {}),
+      contents: [{ role: "user", parts: p.partes }],
+      generationConfig: { temperature: 0, ...(p.json ? { responseMimeType: "application/json" } : {}) },
     });
-    if (!r.ok) {
-      console.error("[gemini] falhou:", r.status, (await r.text()).slice(0, 400));
+    let r: Response | null = null;
+    // 503 (alta demanda) e 429 (limite) costumam passar em segundos: tenta até 3 vezes.
+    for (let tentativa = 1; tentativa <= 3; tentativa++) {
+      r = await fetch(`${BASE}/${modeloGemini()}:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": chave, "Content-Type": "application/json" },
+        body: corpoEnvio,
+      });
+      if (r.ok || (r.status !== 503 && r.status !== 429) || tentativa === 3) break;
+      console.error("[gemini] ocupado, tentando de novo:", r.status);
+      await new Promise((ok) => setTimeout(ok, tentativa * 1500));
+    }
+    if (!r || !r.ok) {
+      console.error("[gemini] falhou:", r?.status, ((await r?.text()) ?? "").slice(0, 400));
       return null;
     }
     const corpo = (await r.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
