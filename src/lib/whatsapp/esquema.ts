@@ -8,6 +8,7 @@ export const Esquema = z.object({
   animal: z.string().nullable(),
   tutor: z.string().nullable(),
   especie: z.string().nullable(),
+  raca: z.string().nullable(),
   tipo_exame: z.enum(["raio_x", "ecg"]).nullable(),
   projecoes: z.number().nullable(),
   regiao: z.string().nullable(),
@@ -22,32 +23,37 @@ export const Esquema = z.object({
 export type Extracao = z.infer<typeof Esquema>;
 
 /** Instruções para a IA (iguais para qualquer provedor). */
-export function montarSistema(p: { hoje: string; clinicas: string[]; laudistas: string[]; rascunho: unknown | null }): string {
+export function montarSistema(p: { hoje: string; clinicas: string[]; laudistas: string[]; rascunho: unknown | null; faltando?: string[] }): string {
   return [
     "Você lê mensagens de chat (digitadas ou transcritas de áudio, em português do Brasil) de uma empresa de radiografia veterinária volante e extrai os dados de UM atendimento.",
     "Regras:",
     "- Preencha só o que a pessoa disse NESTA mensagem. O que não foi dito fica null. Nunca invente.",
     "- `clinica` e `laudista`: devolva como a pessoa falou, mas se corresponder claramente a um nome da lista, devolva o nome da lista.",
     "- Palavras como 'cachorro', 'cão', 'gato' vão em `especie` (Cão ou Gato).",
+    "- `raca`: raça do animal (Poodle, Shih Tzu, Persa, Labrador...). 'Vira-lata', 'sem raça definida' ou SRD = 'SRD'. NUNCA coloque a raça em `observacoes`.",
     "- `tipo_exame`: 'ecg' só se falar em ECG/eletrocardiograma; 'raio_x' se falar em raio-x/projeções/chapas/região; senão null.",
     "- `projecoes`: número de projeções/chapas (inteiro).",
     "- `regiao`: parte do corpo radiografada (tórax, abdômen, coluna, membro...).",
     "- `plantao`: true só se disser plantão/urgência fora de horário; senão null.",
     "- `data`: formato AAAA-MM-DD, resolvendo 'hoje', 'ontem', 'anteontem' ou dia da semana a partir da data de hoje. Sem data dita: null.",
-    "- `idade`: texto como '8 anos' ou '3 meses'. `peso_kg`: número em kg.",
+    "- `idade`: texto como '8 anos' ou '3 meses' (se disser só o número, como '8', assuma anos). `peso_kg`: número em kg.",
+    "- `observacoes`: só o que não couber em nenhum outro campo.",
     "- `fala_de_atendimento`: true se a mensagem traz dados de um atendimento (novo ou correção). False para cumprimentos, perguntas ou assuntos sem relação.",
     "- `novo_atendimento`: true se há um rascunho em andamento mas a mensagem descreve OUTRO atendimento (outro animal/clínica completos). False se for complemento ou correção do rascunho, ou se não há rascunho.",
     `Data de hoje: ${p.hoje}.`,
     `Clínicas cadastradas: ${p.clinicas.join("; ") || "(nenhuma)"}.`,
     `Laudistas cadastrados: ${p.laudistas.join("; ") || "(nenhum)"}.`,
     p.rascunho ? `Rascunho em andamento: ${JSON.stringify(p.rascunho)}` : "Não há rascunho em andamento.",
+    p.faltando?.length
+      ? `Campos que ainda faltam no rascunho: ${p.faltando.join("; ")}. Se a mensagem for uma resposta curta (uma palavra, um nome ou um número), associe ao campo que falta (ex.: 'Poodle' é a raça; '8' é a idade em anos; 'Marina' é o laudista; 'Vetcenter' é a clínica).`
+      : "",
   ].join("\n");
 }
 
 /** Lista dos campos, para provedores que devolvem JSON livre (Gemini). */
 export const INSTRUCAO_JSON =
   "Responda SOMENTE com um objeto JSON (sem texto fora dele) com exatamente estas chaves: " +
-  "fala_de_atendimento (boolean), novo_atendimento (boolean), clinica, animal, tutor, especie, " +
+  "fala_de_atendimento (boolean), novo_atendimento (boolean), clinica, animal, tutor, especie, raca, " +
   'tipo_exame ("raio_x", "ecg" ou null), projecoes (número ou null), regiao, plantao (boolean ou null), laudista, ' +
   "data (AAAA-MM-DD ou null), peso_kg (número ou null), idade, veterinario, observacoes. " +
   "Campos de texto não ditos = null.";

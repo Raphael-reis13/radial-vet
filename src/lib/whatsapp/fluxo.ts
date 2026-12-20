@@ -6,7 +6,7 @@ import { hojeISO, intervaloMes } from "@/lib/dados";
 import { calcularValor, tabelaDaClinica } from "@/lib/precos";
 import { mesmoNumero } from "./numero.ts";
 import { acharPorNome, comandoSimples } from "./texto.ts";
-import { camposFaltando, moeda, rascunhoVazio, textoConfirmacao, type Rascunho } from "./rascunho.ts";
+import { camposFaltando, moeda, rascunhoVazio, textoConfirmacao, textoEditar, type Rascunho } from "./rascunho.ts";
 import { extrairAtendimento, type Extracao } from "./extracao.ts";
 import { baixarMidia, enviarTexto } from "./meta.ts";
 import { transcreverAudio, transcricaoConfigurada } from "./transcricao.ts";
@@ -41,7 +41,7 @@ export type Entrada = { tipo: string; texto?: string };
 const VALIDADE_RASCUNHO_MS = 2 * 60 * 60 * 1000; // 2 horas
 const LIMITE_DESFAZER_MS = 24 * 60 * 60 * 1000; // só dá para desfazer pelo bot em até 24 h
 
-const EXEMPLO = "_Vetcenter, hoje, Thor, tutor Douglas, cachorro, 3 projeções, tórax, laudo Marina_";
+const EXEMPLO = "_Vetcenter, hoje, Thor, tutor Douglas, cachorro, Poodle, 8 anos, 3 projeções, tórax, laudo Marina_";
 
 export function textoAjuda(origem: Canal["origem"]): string {
   return [
@@ -49,7 +49,8 @@ export function textoAjuda(origem: Canal["origem"]): string {
     "Mande texto ou áudio, por exemplo:",
     EXEMPLO,
     "",
-    "Eu respondo com o resumo e o valor. Responda *SIM* para lançar, *NÃO* para cancelar, ou mande a correção.",
+    "Campos obrigatórios: clínica, animal, espécie, raça, idade, laudista e, no raio-x, projeções e região. Se faltar algo, eu peço.",
+    "Eu respondo com o resumo e o valor. Responda *SIM* para lançar, *NÃO* para cancelar, ou mande a correção (ou toque em *Editar*).",
     origem === "telegram"
       ? "Comandos: /resumo (hoje) · /mes · /desfazer (apaga o último lançado por aqui) · /cancelar · /ajuda"
       : "Comandos: *resumo hoje* · *resumo mês* · *desfazer*",
@@ -148,10 +149,19 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
     if (rascunho) await db.from("whatsapp_rascunhos").delete().eq("numero", chave);
     return void (await enviar(rascunho ? "Cancelado. Nada foi lançado." : "Não há nada pendente para cancelar."));
   }
+  if (cmd === "editar") {
+    if (!rascunho) return void (await enviar("Não há atendimento em andamento para editar. Mande os dados de um atendimento (ou /ajuda)."));
+    return void (await enviar(textoEditar(rascunho, hoje), botoesDoRascunho(rascunho)));
+  }
   if (cmd === "sim") {
     if (!rascunho) return void (await enviar("Não há atendimento pendente. Mande os dados do atendimento (ou /ajuda)."));
     const falta = camposFaltando(rascunho);
-    if (falta.length) return void (await enviar(`Ainda falta: ${falta.join(", ")}. Responda com o que falta.`));
+    if (falta.length) {
+      return void (await enviar(
+        textoConfirmacao(rascunho, null, hoje, { clinicas: listaClinicas.map((c) => c.nome), laudistas: listaLaudistas.map((l) => l.nome) }),
+        botoesDoRascunho(rascunho),
+      ));
+    }
     const r = await lancar(db, rascunho, canal);
     return void (await enviar(r.texto, r.id ? [[{ texto: "↩️ Desfazer", dado: `desfazer:${r.id}` }]] : undefined));
   }
@@ -162,6 +172,7 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
     clinicas: listaClinicas.map((c) => c.nome),
     laudistas: listaLaudistas.map((l) => l.nome),
     rascunho,
+    faltando: rascunho ? camposFaltando(rascunho) : undefined,
   });
   if (!ext) {
     return void (await enviar("Não consegui interpretar a mensagem. Tente de novo ou mande /ajuda."));
@@ -176,13 +187,19 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
 
   const valor = await calcularValorDoRascunho(db, novo);
   const eco = veioDeAudio ? `🎙️ Entendi: _"${texto}"_\n\n` : "";
-  const completo = camposFaltando(novo).length === 0;
   await enviar(
-    eco + textoConfirmacao(novo, valor, hoje),
-    completo
-      ? [[{ texto: "✅ Lançar", dado: "sim" }, { texto: "❌ Cancelar", dado: "nao" }]]
-      : [[{ texto: "❌ Cancelar", dado: "nao" }]],
+    eco + textoConfirmacao(novo, valor, hoje, { clinicas: listaClinicas.map((c) => c.nome), laudistas: listaLaudistas.map((l) => l.nome) }),
+    botoesDoRascunho(novo),
   );
+}
+
+/** Botões sob o resumo: Lançar só aparece quando está tudo preenchido; Editar e Cancelar sempre. */
+function botoesDoRascunho(r: Rascunho): Botao[][] {
+  const completo = camposFaltando(r).length === 0;
+  const linha: Botao[] = [];
+  if (completo) linha.push({ texto: "✅ Lançar", dado: "sim" });
+  linha.push({ texto: "✏️ Editar", dado: "editar" }, { texto: "❌ Cancelar", dado: "nao" });
+  return [linha];
 }
 
 /** Junta o que a IA achou nesta mensagem ao rascunho (só sobrescreve o que veio preenchido). */
@@ -205,7 +222,8 @@ export function mesclar(
   }
   if (txt(e.animal)) r.animal = primeiraMaiuscula(txt(e.animal)!);
   if (txt(e.tutor)) r.tutor = txt(e.tutor);
-  if (txt(e.especie)) r.especie = txt(e.especie);
+  if (txt(e.especie)) r.especie = primeiraMaiuscula(txt(e.especie)!);
+  if (txt(e.raca)) r.raca = primeiraMaiuscula(txt(e.raca)!);
   if (e.tipo_exame) r.tipo_exame = e.tipo_exame;
   if (e.projecoes !== null && e.projecoes !== undefined && e.projecoes >= 0) r.projecoes = Math.floor(e.projecoes);
   if (txt(e.regiao)) r.regiao = primeiraMaiuscula(txt(e.regiao)!);
@@ -261,6 +279,7 @@ async function lancar(db: SupabaseClient, r: Rascunho, canal: Canal): Promise<{ 
     clinica_id: r.clinica_id,
     animal_nome: r.animal,
     especie: r.especie,
+    raca: r.raca,
     idade: r.idade,
     peso_kg: r.peso_kg,
     tutor_nome: r.tutor,

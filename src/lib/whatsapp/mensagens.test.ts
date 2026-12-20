@@ -45,15 +45,35 @@ test("achar cadastro pelo nome falado", () => {
   assert.equal(amb.tipo, "ambiguo");
 });
 
-test("rascunho: o que falta e o texto de confirmação", () => {
+test("rascunho: exige os mesmos campos da tela de novo atendimento", () => {
   const r = rascunhoVazio();
-  assert.deepEqual(camposFaltando(r), ["clínica", "nome do animal", "número de projeções"]);
+  assert.deepEqual(camposFaltando(r), ["clínica", "nome do animal", "espécie", "raça", "idade", "número de projeções", "região", "laudista"]);
   r.clinica_id = "1"; r.clinica_nome = "Vetcenter"; r.animal = "Thor"; r.projecoes = 3; r.tutor = "Douglas";
+  assert.deepEqual(camposFaltando(r), ["espécie", "raça", "idade", "região", "laudista"]);
+  r.especie = "Cão"; r.raca = "Poodle"; r.idade = "8 anos"; r.regiao = "Tórax"; r.laudista_id = "9"; r.laudista_nome = "Marina";
   assert.deepEqual(camposFaltando(r), []);
   const t = textoConfirmacao(r, 225, "2026-12-11");
   assert.match(t, /Vetcenter/);
+  assert.match(t, /Poodle/);
   assert.match(t, /R\$\s?225,00/);
   assert.match(t, /SIM/);
-  r.tipo_exame = "ecg"; r.projecoes = null;
+  // ECG não exige projeções nem região
+  r.tipo_exame = "ecg"; r.projecoes = null; r.regiao = null;
   assert.deepEqual(camposFaltando(r), []);
+});
+
+test("rascunho: pedido de complemento lista o que falta e as opções do cadastro", () => {
+  const r = rascunhoVazio();
+  r.clinica_dito = "Vetsul"; r.animal = "Thor"; r.tipo_exame = "ecg";
+  const t = textoConfirmacao(r, null, "2026-12-11", { clinicas: ["Vetcenter", "Petlar"], laudistas: ["Marina"] });
+  assert.match(t, /Ainda falta informar/);
+  assert.match(t, /não encontrei "Vetsul"/);
+  assert.match(t, /Clínicas cadastradas: Vetcenter, Petlar/);
+  assert.match(t, /raça/);
+  assert.doesNotMatch(t, /Responda \*SIM\*/);
+});
+
+test("comando editar", () => {
+  assert.equal(comandoSimples("Editar"), "editar");
+  assert.equal(comandoSimples("acrescentar"), "editar");
 });

@@ -9,13 +9,14 @@ export function normalizar(t: string): string {
     .trim();
 }
 
-export type Comando = "sim" | "nao" | "resumo_dia" | "resumo_mes" | "ajuda" | "desfazer" | null;
+export type Comando = "sim" | "nao" | "editar" | "resumo_dia" | "resumo_mes" | "ajuda" | "desfazer" | null;
 
 /** Comandos curtos que não precisam de IA. */
 export function comandoSimples(texto: string): Comando {
   const n = normalizar(texto);
   if (["sim", "s", "ok", "confirmo", "confirmar", "confirma", "isso", "pode lancar", "lancar", "certo", "correto"].includes(n)) return "sim";
   if (["nao", "n", "cancelar", "cancela", "cancelado", "descartar", "esquece"].includes(n)) return "nao";
+  if (["editar", "edita", "corrigir", "alterar", "mudar", "acrescentar", "adicionar"].includes(n)) return "editar";
   if (["resumo", "resumo hoje", "resumo dia", "resumo do dia", "hoje"].includes(n)) return "resumo_dia";
   if (["resumo mes", "resumo do mes", "resumo mensal", "mes"].includes(n)) return "resumo_mes";
   if (["ajuda", "help", "menu", "oi", "ola", "start", "comecar"].includes(n)) return "ajuda";

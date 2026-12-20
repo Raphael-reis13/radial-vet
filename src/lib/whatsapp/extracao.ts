@@ -21,6 +21,8 @@ export async function extrairAtendimento(p: {
   clinicas: string[];
   laudistas: string[];
   rascunho: Rascunho | null;
+  /** O que ainda falta no rascunho (ajuda a IA a entender respostas curtas). */
+  faltando?: string[];
 }): Promise<Extracao | null> {
   const sistema = montarSistema(p);
   const usarGemini = !!process.env.GEMINI_API_KEY && process.env.IA_PROVEDOR !== "anthropic";
