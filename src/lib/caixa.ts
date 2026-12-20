@@ -7,9 +7,9 @@ export type Caixa = { entrou: number; repassesPagos: number; despesasPagas: numb
 
 /**
  * Caixa do período: o dinheiro que realmente entrou e saiu, pela DATA DO PAGAMENTO (não pela data do atendimento).
- * - entrou: fechamentos pagos no período + atendimentos avulsos pagos no período;
+ * - entrou: fechamentos pagos no período + atendimentos pagos individualmente no período (mesmo dentro de um fechamento);
  * - saiu: repasses a laudistas marcados como pagos no período + despesas marcadas como pagas (pela data da despesa).
- * Se a migração 010 ainda não foi rodada, devolve zeros e `semMigracao: true`.
+ * Se as migrações 010 e 014 ainda não foram rodadas, devolve zeros e `semMigracao: true`.
  */
 export async function carregarCaixa(supabase: SupabaseClient, de: string, ate: string): Promise<Caixa> {
   try {
@@ -18,7 +18,8 @@ export async function carregarCaixa(supabase: SupabaseClient, de: string, ate: s
         supabase.from("fechamentos").select("id, valor_pago").eq("status", "pago").gte("data_pagamento", de).lte("data_pagamento", ate).order("id").range(a, b),
       ),
       buscarTudo<{ valor: number }>((a, b) =>
-        supabase.from("atendimentos").select("id, valor").is("fechamento_id", null).eq("status_cobranca", "pago")
+        // pagos um a um (com ou sem fechamento). Os quitados junto com o fechamento já entram pelo valor pago dele.
+        supabase.from("atendimentos").select("id, valor").eq("pago_via_fechamento", false).eq("status_cobranca", "pago")
           .or(`and(data_pagamento.gte.${de},data_pagamento.lte.${ate}),and(data_pagamento.is.null,data.gte.${de},data.lte.${ate})`)
           .order("id").range(a, b),
       ),

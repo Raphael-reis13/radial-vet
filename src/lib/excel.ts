@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { dataBR, STATUS_COBRANCA } from "./dados";
+import { descricaoPagamento, situacaoPagamento } from "./pagamento";
 import { carregarLogo } from "./marca";
 import { descricaoExame, nomeMes, observacaoLinha, STATUS_FECHAMENTO, type Fechamento, type FechamentoCompleto, type LinhaAtendimento } from "./fechamento";
 
@@ -103,14 +104,14 @@ async function paraBuffer(wb: ExcelJS.Workbook) {
 
 /** Excel de cobrança de uma clínica em um mês (mesmos dados do PDF, com a marca). */
 export async function gerarExcelFechamento(d: FechamentoCompleto): Promise<Uint8Array> {
-  const { fechamento: f, clinica, config, atendimentos, total } = d;
+  const { fechamento: f, clinica, config, atendimentos, total, pagamento } = d;
   const { wb, logo } = await novoLivro();
-  const COLS = 11;
+  const COLS = 13;
   const ws = wb.addWorksheet("Fechamento", {
     views: [{ state: "frozen", ySplit: 13, showGridLines: false }],
     pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
-  ws.columns = [12, 8, 20, 22, 20, 10, 10, 24, 18, 30, 15].map((width) => ({ width }));
+  ws.columns = [7, 12, 8, 20, 22, 20, 10, 10, 24, 18, 30, 32, 15].map((width) => ({ width }));
   faixaMarca(ws, logo, COLS, d.previa ? "PRÉVIA DE COBRANÇA" : "FECHAMENTO MENSAL", nomeMes(f.mes));
 
   const info: [string, string][] = [
@@ -129,35 +130,48 @@ export async function gerarExcelFechamento(d: FechamentoCompleto): Promise<Uint8
     ws.getCell(r, 3).font = { bold: i === 0, size: i === 0 ? 12 : 10 };
   });
 
-  cabecalhoTabela(ws, 13, ["Data", "Hora", "Pet", "Tutor", "Espécie / raça", "Idade", "Peso (kg)", "Veterinário", "Exame", "Observações", "Valor"]);
+  cabecalhoTabela(ws, 13, ["Nº", "Data", "Hora", "Pet", "Tutor", "Espécie / raça", "Idade", "Peso (kg)", "Veterinário", "Exame", "Observações", "Pagamento", "Valor"]);
   atendimentos.forEach((a, i) => {
     const r = 14 + i;
     const row = ws.getRow(r);
-    row.getCell(1).value = paraData(a.data);
-    row.getCell(1).numFmt = FORMATO_DATA;
-    row.getCell(1).alignment = { horizontal: "left" };
-    row.getCell(2).value = a.hora?.slice(0, 5) ?? "";
-    row.getCell(3).value = a.animal_nome;
-    row.getCell(4).value = a.tutor_nome || "Não informado";
-    row.getCell(5).value = [a.especie, a.raca].filter(Boolean).join(" · ");
-    row.getCell(6).value = a.idade ?? "";
-    row.getCell(7).value = a.peso_kg === null || a.peso_kg === undefined ? "" : Number(a.peso_kg);
-    row.getCell(7).numFmt = "0.000";
-    row.getCell(8).value = a.veterinario_solicitante ?? "";
-    row.getCell(9).value = descricaoExame(a);
-    row.getCell(10).value = observacaoLinha(a);
-    row.getCell(11).value = Number(a.valor);
-    row.getCell(11).numFmt = FORMATO_REAL;
+    row.getCell(1).value = a.numero ?? "";
+    row.getCell(2).value = paraData(a.data);
+    row.getCell(2).numFmt = FORMATO_DATA;
+    row.getCell(2).alignment = { horizontal: "left" };
+    row.getCell(3).value = a.hora?.slice(0, 5) ?? "";
+    row.getCell(4).value = a.animal_nome;
+    row.getCell(5).value = a.tutor_nome || "Não informado";
+    row.getCell(6).value = [a.especie, a.raca].filter(Boolean).join(" · ");
+    row.getCell(7).value = a.idade ?? "";
+    row.getCell(8).value = a.peso_kg === null || a.peso_kg === undefined ? "" : Number(a.peso_kg);
+    row.getCell(8).numFmt = "0.000";
+    row.getCell(9).value = a.veterinario_solicitante ?? "";
+    row.getCell(10).value = descricaoExame(a);
+    row.getCell(11).value = observacaoLinha(a);
+    row.getCell(12).value = a.status_cobranca === "pago" ? ["Pago", descricaoPagamento(a)].filter(Boolean).join(" · ") : situacaoPagamento(a);
+    row.getCell(13).value = Number(a.valor);
+    row.getCell(13).numFmt = FORMATO_REAL;
     if (i % 2 === 1) zebra(ws, r, COLS);
   });
 
   const ultima = 13 + atendimentos.length;
   const rt = ultima + 2;
-  ws.getCell(rt, 10).value = "TOTAL DO MÊS";
-  ws.getCell(rt, 10).alignment = { horizontal: "right" };
-  ws.getCell(rt, 11).value = { formula: atendimentos.length ? "SUM(K14:K" + ultima + ")" : "0", result: total };
-  ws.getCell(rt, 11).numFmt = FORMATO_REAL;
+  ws.getCell(rt, 12).value = "TOTAL DO MÊS";
+  ws.getCell(rt, 12).alignment = { horizontal: "right" };
+  ws.getCell(rt, 13).value = { formula: atendimentos.length ? "SUM(M14:M" + ultima + ")" : "0", result: total };
+  ws.getCell(rt, 13).numFmt = FORMATO_REAL;
   linhaTotal(ws, rt, COLS);
+  // total − já pago = pendente (a cobrar)
+  ws.getCell(rt + 1, 12).value = "( - ) JÁ PAGO";
+  ws.getCell(rt + 1, 12).alignment = { horizontal: "right" };
+  ws.getCell(rt + 1, 13).value = { formula: atendimentos.length ? 'SUMIF(L14:L' + ultima + ',"Pago*",M14:M' + ultima + ")" : "0", result: pagamento.pago };
+  ws.getCell(rt + 1, 13).numFmt = FORMATO_REAL;
+  ws.getCell(rt + 1, 13).font = { bold: true, color: { argb: "FF0B7F54" } };
+  ws.getCell(rt + 2, 12).value = "A COBRAR (PENDENTE)";
+  ws.getCell(rt + 2, 12).alignment = { horizontal: "right" };
+  ws.getCell(rt + 2, 13).value = { formula: `M${rt}-M${rt + 1}`, result: pagamento.pendente };
+  ws.getCell(rt + 2, 13).numFmt = FORMATO_REAL;
+  linhaTotal(ws, rt + 2, COLS);
   if (atendimentos.length) ws.autoFilter = { from: { row: 13, column: 1 }, to: { row: ultima, column: COLS } };
 
   return paraBuffer(wb);
@@ -176,11 +190,11 @@ export async function gerarExcelMes({ periodo, atendimentos, fechamentos }: Dado
   const sub = periodo;
 
   // ----- Aba 1: atendimentos -----
-  const colunasAt = 20;
+  const colunasAt = 22;
   const ws = wb.addWorksheet("Atendimentos", { views: [{ state: "frozen", ySplit: 7, showGridLines: false }] });
-  ws.columns = [12, 8, 22, 20, 20, 12, 12, 11, 9, 8, 14, 16, 12, 11, 13, 16, 24, 20, 10, 10].map((width) => ({ width }));
+  ws.columns = [12, 8, 22, 20, 20, 12, 12, 11, 9, 8, 14, 16, 12, 11, 13, 16, 24, 20, 10, 10, 8, 30].map((width) => ({ width }));
   faixaMarca(ws, logo, colunasAt, "ATENDIMENTOS DO MÊS", sub);
-  cabecalhoTabela(ws, 7, ["Data", "Hora", "Clínica", "Pet", "Tutor", "Espécie", "Exame", "Projeções", "Plantão", "Plano", "Valor", "Laudista", "Repasse", "Laudo", "Cobrança", "Raça", "Veterinário", "Região", "Idade", "Peso (kg)"]);
+  cabecalhoTabela(ws, 7, ["Data", "Hora", "Clínica", "Pet", "Tutor", "Espécie", "Exame", "Projeções", "Plantão", "Plano", "Valor", "Laudista", "Repasse", "Laudo", "Cobrança", "Raça", "Veterinário", "Região", "Idade", "Peso (kg)", "Nº", "Forma de pagamento"]);
   atendimentos.forEach((a, i) => {
     const r = 8 + i;
     const row = ws.getRow(r);
@@ -189,6 +203,7 @@ export async function gerarExcelMes({ periodo, atendimentos, fechamentos }: Dado
       a.tipo_exame === "ecg" ? "ECG" : "Raio-X", a.projecoes, a.plantao ? "Sim" : "", a.plano ? "Sim" : "",
       Number(a.valor), a.laudistas?.nome ?? "", Number(a.valor_laudo), a.laudo_status === "enviado" ? "Enviado" : "Pendente",
       STATUS_COBRANCA[a.status_cobranca], a.raca ?? "", a.veterinario_solicitante ?? "", a.regiao ?? "", a.idade ?? "", a.peso_kg === null || a.peso_kg === undefined ? "" : Number(a.peso_kg),
+      a.numero ?? "", descricaoPagamento(a),
     ];
     vals.forEach((v, c) => (row.getCell(c + 1).value = v));
     row.getCell(1).numFmt = FORMATO_DATA;

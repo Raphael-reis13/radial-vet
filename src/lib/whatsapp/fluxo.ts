@@ -294,13 +294,15 @@ async function lancar(db: SupabaseClient, r: Rascunho, canal: Canal): Promise<{ 
     observacoes: r.observacoes,
     origem: canal.origem,
     criado_por: canal.usuarioId,
-  }).select("id").single();
+  }).select("id, numero").single();
   if (error) {
     console.error(`[${canal.origem}] erro ao lançar:`, error.message);
     return { texto: "Não consegui salvar o atendimento. Tente de novo ou lance pelo sistema." };
   }
   await db.from("whatsapp_rascunhos").delete().eq("numero", canal.chave);
-  return { texto: `✅ Lançado: ${r.animal} · ${r.clinica_nome} · ${moeda(valor)}.\nPode mandar o próximo.`, id: (data as { id: string }).id };
+  const salvo = data as { id: string; numero?: number | null };
+  const sufixo = salvo.numero ? ` Nº ${salvo.numero}` : "";
+  return { texto: `✅ Lançado${sufixo}: ${r.animal} · ${r.clinica_nome} · ${moeda(valor)}.\nPode mandar o próximo.`, id: salvo.id };
 }
 
 /**
@@ -310,13 +312,13 @@ async function lancar(db: SupabaseClient, r: Rascunho, canal: Canal): Promise<{ 
 async function desfazer(db: SupabaseClient, usuarioId: string, id?: string): Promise<string> {
   let q = db
     .from("atendimentos")
-    .select("id, animal_nome, valor, fechamento_id, status_cobranca, criado_em, clinicas(nome)")
+    .select("id, numero, animal_nome, valor, fechamento_id, status_cobranca, criado_em, clinicas(nome)")
     .eq("criado_por", usuarioId)
     .in("origem", ["whatsapp", "telegram"]);
   q = id ? q.eq("id", id) : q.order("criado_em", { ascending: false }).limit(1);
   const { data } = await q;
   const a = (data ?? [])[0] as unknown as
-    | { id: string; animal_nome: string; valor: number; fechamento_id: string | null; status_cobranca: string; criado_em: string; clinicas: { nome: string } | null }
+    | { id: string; numero?: number | null; animal_nome: string; valor: number; fechamento_id: string | null; status_cobranca: string; criado_em: string; clinicas: { nome: string } | null }
     | undefined;
   if (!a) return id ? "Esse atendimento já foi desfeito (ou não existe mais)." : "Não encontrei nenhum atendimento lançado por aqui para desfazer.";
   if (Date.now() - new Date(a.criado_em).getTime() > LIMITE_DESFAZER_MS)
@@ -328,7 +330,7 @@ async function desfazer(db: SupabaseClient, usuarioId: string, id?: string): Pro
     console.error("[desfazer] erro:", error.message);
     return "Não consegui desfazer agora. Tente pelo sistema.";
   }
-  return `↩️ Desfeito: ${a.animal_nome} · ${a.clinicas?.nome ?? "—"} · ${moeda(Number(a.valor))}.`;
+  return `↩️ Desfeito${a.numero ? ` Nº ${a.numero}` : ""}: ${a.animal_nome} · ${a.clinicas?.nome ?? "—"} · ${moeda(Number(a.valor))}.`;
 }
 
 /** Resumo de um período por comando ("resumo hoje" / "resumo mês"). */

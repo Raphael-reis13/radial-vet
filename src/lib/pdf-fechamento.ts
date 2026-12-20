@@ -9,6 +9,8 @@ const TURQUESA = rgb(43 / 255, 184 / 255, 187 / 255);
 const FUNDO = rgb(243 / 255, 246 / 255, 249 / 255);
 const CINZA = rgb(0.4, 0.45, 0.5);
 const TEXTO = rgb(0.06, 0.1, 0.18);
+const VERDE = rgb(0.04, 0.5, 0.33);
+const AMBAR = rgb(0.75, 0.42, 0.02);
 
 const W = 595.28; // A4
 const H = 841.89;
@@ -36,7 +38,7 @@ export function cortar(texto: string, fonte: PDFFont, tam: number, largura: numb
 
 /** Gera o PDF de cobrança de uma clínica em um mês, com a marca da Radial Vet. */
 export async function gerarPdfFechamento(d: FechamentoCompleto): Promise<Uint8Array> {
-  const { fechamento: f, clinica, config, atendimentos, total, projecoes } = d;
+  const { fechamento: f, clinica, config, atendimentos, total, projecoes, pagamento } = d;
   const pdf = await PDFDocument.create();
   const normal = await pdf.embedFont(StandardFonts.Helvetica);
   const negrito = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -52,8 +54,8 @@ export async function gerarPdfFechamento(d: FechamentoCompleto): Promise<Uint8Ar
     texto(p, t, xDireita - fonte.widthOfTextAtSize(limpa(t), tam), y, tam, fonte, cor);
 
   // Colunas da tabela (somam a largura útil de 523 pt)
-  const colunas = { data: M + 6, pet: M + 58, vet: M + 196, exame: M + 298, obs: M + 372, valorDireita: W - M - 6 };
-  const larguras = { pet: 132, vet: 96, exame: 70, obs: 80 };
+  const colunas = { num: M + 4, data: M + 28, pet: M + 80, vet: M + 190, exame: M + 262, obs: M + 326, sit: M + 392, valorDireita: W - M - 6 };
+  const larguras = { pet: 106, vet: 68, exame: 60, obs: 62, sit: 66 };
 
   function cabecalhoPrimeiraPagina(p: PDFPage, logoImg: PDFImage | null) {
     p.drawRectangle({ x: 0, y: H - 96, width: W, height: 96, color: MARINHO });
@@ -68,11 +70,13 @@ export async function gerarPdfFechamento(d: FechamentoCompleto): Promise<Uint8Ar
   function cabecalhoTabela(p: PDFPage, y: number) {
     p.drawRectangle({ x: M, y: y - 4, width: W - 2 * M, height: LINHA + 2, color: MARINHO });
     const c = rgb(1, 1, 1);
+    texto(p, "Nº", colunas.num, y + 2, 8, negrito, c);
     texto(p, "DATA", colunas.data, y + 2, 8, negrito, c);
     texto(p, "PET / TUTOR", colunas.pet, y + 2, 8, negrito, c);
     texto(p, "VETERINÁRIO", colunas.vet, y + 2, 8, negrito, c);
     texto(p, "EXAME", colunas.exame, y + 2, 8, negrito, c);
     texto(p, "OBSERVAÇÕES", colunas.obs, y + 2, 8, negrito, c);
+    texto(p, "PAGAMENTO", colunas.sit, y + 2, 8, negrito, c);
     direita(p, "VALOR", colunas.valorDireita, y + 2, 8, negrito, c);
     return y - LINHA - 4;
   }
@@ -145,11 +149,17 @@ export async function gerarPdfFechamento(d: FechamentoCompleto): Promise<Uint8Ar
     }
     if (i % 2 === 1) p.drawRectangle({ x: M, y: y - 5, width: W - 2 * M, height: LINHA, color: FUNDO });
     const pet = a.tutor_nome ? `${a.animal_nome} / ${a.tutor_nome}` : `${a.animal_nome} / Não informado`;
+    if (a.numero) texto(p, String(a.numero), colunas.num, y, 8, normal, CINZA);
     texto(p, dataBR(a.data), colunas.data, y, 9);
     texto(p, cortar(pet, normal, 9, larguras.pet), colunas.pet, y, 9);
     texto(p, cortar(a.veterinario_solicitante || "—", normal, 9, larguras.vet), colunas.vet, y, 9);
     texto(p, cortar(descricaoExame(a), normal, 9, larguras.exame), colunas.exame, y, 9);
     texto(p, cortar(observacaoLinha(a), normal, 8, larguras.obs), colunas.obs, y, 8, normal, CINZA);
+    if (a.status_cobranca === "pago") {
+      texto(p, cortar(a.forma_pagamento ? `Pago · ${a.forma_pagamento.replace(/^Cartão de (.)/, (_, c: string) => c.toUpperCase())}` : "Pago", negrito, 8, larguras.sit), colunas.sit, y, 8, negrito, VERDE);
+    } else {
+      texto(p, "Pendente", colunas.sit, y, 8, negrito, AMBAR);
+    }
     direita(p, brl(a.valor), colunas.valorDireita, y, 9, negrito);
     y -= LINHA;
   });
@@ -158,17 +168,23 @@ export async function gerarPdfFechamento(d: FechamentoCompleto): Promise<Uint8Ar
     y -= LINHA;
   }
 
-  // ---- Total ----
-  if (y - 70 < BASE) ({ p, y } = novaPagina(false));
+  // ---- Totais: total do mês, já pago e o que falta cobrar (total − pagos = pendente) ----
+  if (y - 100 < BASE) ({ p, y } = novaPagina(false));
   y -= 8;
-  p.drawRectangle({ x: W - M - 230, y: y - 30, width: 230, height: 34, color: MARINHO });
-  texto(p, "TOTAL DO MÊS", W - M - 218, y - 16, 9, negrito, TURQUESA);
-  direita(p, brl(total), W - M - 12, y - 18, 15, negrito, rgb(1, 1, 1));
-  y -= 52;
+  const xc = W - M - 230;
+  p.drawRectangle({ x: xc, y: y - 32, width: 230, height: 36, color: FUNDO });
+  texto(p, "TOTAL DO MÊS", xc + 12, y - 8, 8, negrito, CINZA);
+  direita(p, brl(total), W - M - 12, y - 8, 9, negrito, MARINHO);
+  texto(p, `( - ) JÁ PAGO (${pagamento.qtdPagos} de ${atendimentos.length})`, xc + 12, y - 23, 8, negrito, CINZA);
+  direita(p, brl(pagamento.pago), W - M - 12, y - 23, 9, negrito, VERDE);
+  p.drawRectangle({ x: xc, y: y - 66, width: 230, height: 34, color: MARINHO });
+  texto(p, pagamento.pendente > 0 ? "A COBRAR (PENDENTE)" : "TUDO PAGO", xc + 12, y - 52, 9, negrito, TURQUESA);
+  direita(p, brl(pagamento.pendente), W - M - 12, y - 54, 15, negrito, rgb(1, 1, 1));
+  y -= 88;
 
   const notas: string[] = [];
-  if (config.chave_pix) notas.push(`Pagamento via Pix. Chave: ${config.chave_pix}`);
-  if (f.data_vencimento) notas.push(`Pagamento até ${dataBR(f.data_vencimento)}.`);
+  if (config.chave_pix && pagamento.pendente > 0) notas.push(`Pagamento via Pix. Chave: ${config.chave_pix}`);
+  if (f.data_vencimento && pagamento.pendente > 0) notas.push(`Pagamento até ${dataBR(f.data_vencimento)}.`);
   if (f.observacoes) notas.push(f.observacoes);
   for (const n of notas) {
     texto(p, cortar(n, normal, 9, W - 2 * M), M, y, 9, normal, CINZA);

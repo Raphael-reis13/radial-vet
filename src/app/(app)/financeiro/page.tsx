@@ -12,7 +12,7 @@ import { LinhaClicavel } from "@/components/linha-clicavel";
 import { lerPeriodo, type Params } from "@/lib/periodo";
 import { carregarAReceber } from "@/lib/a-receber";
 import { carregarCaixa } from "@/lib/caixa";
-import { separarRecebido } from "@/lib/resumo";
+import { percentual, separarRecebido } from "@/lib/resumo";
 import { QuemDeve } from "@/components/quem-deve";
 import { ResultadoCaixa } from "@/components/resultado-caixa";
 import { buscarTudo } from "@/lib/paginacao";
@@ -109,7 +109,7 @@ export default async function Financeiro({ searchParams }: { searchParams: Promi
           ajuda={<AjudaImposto r={est} modo={config.imposto_modo ?? "simples"} anexo={config.simples_anexo ?? "3"} />} />
         <Indicador href={`/despesas?mes=${mesLink}`} rotulo="Despesas operacionais" valor={filtrado ? "—" : brl(despesas)}
           detalhe={filtrado ? undefined : totaisDesp.total > 0 ? `${brl(totaisDesp.total - totaisDesp.pagas)} ainda a pagar` : "ver aba Despesas"} />
-        <Indicador rotulo="Lucro previsto" valor={brl(lucro)} detalhe="trabalho feito no período, pago ou não" />
+        <Indicador rotulo="Lucro previsto" valor={brl(lucro)} detalhe={`${percentual(lucro, faturado)} do faturamento · pago ou não`} />
       </div>
 
       <ResultadoCaixa faturado={faturado} repasse={repasse} imposto={imposto} despesas={despesas} semDespesas={filtrado} lucro={lucro}

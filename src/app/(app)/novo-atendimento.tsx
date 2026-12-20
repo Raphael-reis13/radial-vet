@@ -29,7 +29,7 @@ export function BotaoNovoAtendimento({ className, children }: { className?: stri
   );
 }
 
-type Dados = { config: Config; clinicas: Clinica[]; laudistas: Laudista[]; regioesExtras: string[]; hoje: string };
+type Dados = { config: Config; clinicas: Clinica[]; laudistas: Laudista[]; regioesExtras: string[]; contas: string[]; hoje: string };
 
 /** Janela de novo atendimento + botão "+" flutuante (computador). Fica no layout, disponível em todas as telas. */
 export function NovoAtendimentoGlobal() {
@@ -88,6 +88,7 @@ export function NovoAtendimentoGlobal() {
             laudistas={dados.laudistas}
             config={dados.config}
             regioesExtras={dados.regioesExtras}
+            contas={dados.contas}
             hoje={dados.hoje}
             aoSalvar={(continuar) => {
               if (continuar) { setChave((k) => k + 1); setSalvos((n) => n + 1); }

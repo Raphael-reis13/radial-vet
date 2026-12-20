@@ -1,15 +1,17 @@
 import { carregarConfig, exigirUsuario, hojeISO, type Clinica, type Laudista } from "@/lib/dados";
 import { FormularioAtendimento } from "../formulario";
 import { carregarRegioesExtras } from "@/lib/regioes";
+import { contasUsadas } from "@/lib/contas";
 
 export default async function NovoAtendimento({ searchParams }: { searchParams: Promise<{ salvo?: string }> }) {
   const { supabase } = await exigirUsuario();
-  const [{ salvo }, config, { data: clinicas }, { data: laudistas }, regioesExtras] = await Promise.all([
+  const [{ salvo }, config, { data: clinicas }, { data: laudistas }, regioesExtras, contas] = await Promise.all([
     searchParams,
     carregarConfig(),
     supabase.from("clinicas").select("*").eq("ativo", true).order("nome"),
     supabase.from("laudistas").select("*").eq("ativo", true).order("nome"),
     carregarRegioesExtras(supabase),
+    contasUsadas(supabase),
   ]);
 
   return (
@@ -22,6 +24,7 @@ export default async function NovoAtendimento({ searchParams }: { searchParams: 
         laudistas={(laudistas ?? []) as Laudista[]}
         config={config}
         regioesExtras={regioesExtras}
+        contas={contas}
         hoje={hojeISO()}
       />
     </div>

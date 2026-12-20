@@ -13,6 +13,7 @@ import type { Atendimento, Clinica, Config, Laudista } from "@/lib/dados";
 import { Modal } from "@/components/modal";
 import { FormAcao } from "@/components/form-acao";
 import { salvarLaudista } from "../cadastros-acoes";
+import { CamposPagamento, ListaContas } from "./pagamento";
 
 const ESPECIES = ["Cão", "Gato", "Ave", "Roedor", "Réptil", "Outro"];
 const OUTRA = "__outra__";
@@ -24,7 +25,7 @@ function Ast({ ok }: { ok: boolean }) {
 const NOVO_LAUDISTA = "__novo__";
 
 export function FormularioAtendimento({
-  clinicas, laudistas, config, atendimento, hoje, regioesExtras = [], emModal = false, aoSalvar, aoCancelar,
+  clinicas, laudistas, config, atendimento, hoje, regioesExtras = [], contas = [], emModal = false, aoSalvar, aoCancelar,
 }: {
   clinicas: Clinica[];
   laudistas: Laudista[];
@@ -32,6 +33,8 @@ export function FormularioAtendimento({
   atendimento?: Atendimento;
   hoje: string;
   regioesExtras?: string[];
+  /** Contas já usadas em pagamentos (sugestões). */
+  contas?: string[];
   /** Dentro de uma janela: não troca de tela ao salvar; avisa quem abriu. */
   emModal?: boolean;
   aoSalvar?: (continuar: boolean) => void;
@@ -57,6 +60,7 @@ export function FormularioAtendimento({
   const [laudoAjustado, setLaudoAjustado] = useState(false);
   const [laudoStatus, setLaudoStatus] = useState(a?.laudo_status ?? "pendente");
   const [modalLaudista, setModalLaudista] = useState(false);
+  const [cobranca, setCobranca] = useState<string>(a?.status_cobranca ?? "aberto");
 
   const regiaoInicial = a?.regiao ?? "";
   const regiaoPadrao = [...REGIOES_PADRAO, ...regioesExtras].includes(regiaoInicial);
@@ -99,6 +103,7 @@ export function FormularioAtendimento({
   return (
     <>
     <form action={acao} onInput={marca} className="space-y-4">
+      <ListaContas contas={contas} />
       {a && <input type="hidden" name="id" value={a.id} />}
       {emModal && <input type="hidden" name="modal" value="1" />}
 
@@ -286,15 +291,23 @@ export function FormularioAtendimento({
         </div>
         <div>
           <label className="rotulo">Cobrança</label>
-          <select name="status_cobranca" className="campo" defaultValue={a?.status_cobranca ?? "aberto"} disabled={!!a?.fechamento_id}>
+          <select name="status_cobranca" className="campo" value={cobranca} onChange={(e) => setCobranca(e.target.value)} disabled={!!a?.fechamento_id}>
             <option value="aberto">Em aberto</option>
             <option value="fechado">Fechado</option>
             <option value="nf_emitida">NF emitida</option>
             <option value="pago">Pago</option>
           </select>
-          {a?.fechamento_id && <p className="mt-1 text-xs text-slate-400">Controlada pelo fechamento do mês.</p>}
+          {a?.fechamento_id && <p className="mt-1 text-xs text-slate-400">Controlada pelo fechamento do mês. O pagamento deste atendimento se registra pelo botão &quot;Pagamento&quot; no alto da página.</p>}
         </div>
       </section>
+
+      {cobranca === "pago" && !a?.fechamento_id && (
+        <section className="card grid gap-4 sm:grid-cols-2">
+          <h2 className="text-sm font-bold text-marinho sm:col-span-2">Pagamento</h2>
+          <CamposPagamento hoje={hoje} obrigatorio={a?.status_cobranca !== "pago"}
+            inicial={{ forma_pagamento: a?.forma_pagamento, conta_recebimento: a?.conta_recebimento, obs_pagamento: a?.obs_pagamento, data_pagamento: a?.data_pagamento }} />
+        </section>
+      )}
 
       {estado.erro && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{estado.erro}</p>}
 

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { SeletorMes } from "@/components/calendario";
 import { brl } from "@/lib/precos";
 import { dataBR, exigirUsuario, hojeISO } from "@/lib/dados";
+import { descricaoPagamento } from "@/lib/pagamento";
 import { carregarPrevia, descricaoExame, mesValido, nomeMes, observacaoLinha, STATUS_FECHAMENTO } from "@/lib/fechamento";
 
 export default async function Cobranca({ searchParams }: { searchParams: Promise<{ clinica?: string; mes?: string }> }) {
@@ -60,22 +61,36 @@ export default async function Cobranca({ searchParams }: { searchParams: Promise
           ) : (
             <div className="overflow-x-auto">
               <table className="tabela">
-                <thead><tr><th>Data</th><th>Pet / Tutor</th><th>Exame</th><th>Obs.</th><th className="text-right">Valor</th></tr></thead>
+                <thead><tr><th>Nº</th><th>Data</th><th>Pet / Tutor</th><th>Exame</th><th>Obs.</th><th>Pagamento</th><th className="text-right">Valor</th></tr></thead>
                 <tbody>
                   {dados.atendimentos.map((a) => (
                     <tr key={a.id}>
+                      <td className="whitespace-nowrap text-xs text-slate-400">{a.numero ?? ""}</td>
                       <td className="whitespace-nowrap">{dataBR(a.data)}</td>
                       <td>{a.animal_nome} <span className="text-slate-400">/ {a.tutor_nome || "Não informado"}</span></td>
                       <td className="whitespace-nowrap">{descricaoExame(a)}</td>
                       <td className="text-xs text-slate-500">{observacaoLinha(a)}</td>
+                      <td className="whitespace-nowrap">
+                        {a.status_cobranca === "pago"
+                          ? <><span className="selo bg-emerald-100 text-emerald-800">Pago</span> <span className="text-xs text-slate-400">{descricaoPagamento(a)}</span></>
+                          : <span className="selo bg-amber-100 text-amber-800">Pendente</span>}
+                      </td>
                       <td className="whitespace-nowrap text-right font-semibold">{brl(a.valor)}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan={4} className="px-3 py-2 text-right text-sm font-bold">Total · {dados.atendimentos.length} atendimento(s) · {dados.projecoes} projeção(ões)</td>
-                    <td className="px-3 py-2 text-right font-bold text-marinho">{brl(dados.total)}</td>
+                    <td colSpan={6} className="px-3 py-1 text-right text-sm font-bold">Total · {dados.atendimentos.length} atendimento(s) · {dados.projecoes} projeção(ões)</td>
+                    <td className="px-3 py-1 text-right font-bold text-marinho">{brl(dados.total)}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan={6} className="px-3 py-1 text-right text-sm text-slate-500">− Já pago ({dados.pagamento.qtdPagos})</td>
+                    <td className="px-3 py-1 text-right text-emerald-700">{brl(dados.pagamento.pago)}</td>
+                  </tr>
+                  <tr>
+                    <td colSpan={6} className="px-3 py-1 text-right text-sm font-bold">= A cobrar (pendente)</td>
+                    <td className="px-3 py-1 text-right font-bold text-amber-700">{brl(dados.pagamento.pendente)}</td>
                   </tr>
                 </tfoot>
               </table>

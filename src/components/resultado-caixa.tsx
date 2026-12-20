@@ -1,5 +1,6 @@
 import { brl } from "@/lib/precos";
 import type { Caixa } from "@/lib/caixa";
+import { percentual } from "@/lib/resumo";
 
 function LinhaValor({ rotulo, valor, negativo, total }: { rotulo: string; valor: string; negativo?: boolean; total?: boolean }) {
   return (
@@ -32,6 +33,9 @@ export function ResultadoCaixa(p: {
         <LinhaValor rotulo="− Impostos (estimado)" valor={brl(p.imposto)} negativo />
         <LinhaValor rotulo="− Despesas" valor={p.semDespesas ? "—" : brl(p.despesas)} negativo />
         <LinhaValor rotulo="Lucro previsto" valor={brl(p.lucro)} total />
+        <p className="-mt-1 text-right text-xs text-slate-500">
+          equivale a <b className={p.lucro < 0 ? "text-red-600" : "text-emerald-700"}>{percentual(p.lucro, p.faturado)}</b> do faturamento
+        </p>
         <p className="text-xs text-slate-500">
           Deste faturado, <b className="text-emerald-700">{brl(p.recebido)}</b> já foi recebido e <b className="text-amber-700">{brl(p.faltaReceber)}</b> ainda falta receber.
         </p>
@@ -45,7 +49,7 @@ export function ResultadoCaixa(p: {
         {p.caixa === null ? (
           <p className="text-sm text-slate-500">Com filtro de clínica ou laudista o caixa não é calculado.</p>
         ) : p.caixa.semMigracao ? (
-          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Rode a migração <code>supabase/migrations/010_financeiro_caixa.sql</code> no Supabase para ver o caixa.</p>
+          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Rode as migrações <code>010_financeiro_caixa.sql</code> e <code>014_numero_e_pagamento.sql</code> no Supabase para ver o caixa.</p>
         ) : (
           <>
             <LinhaValor rotulo="Entrou (pagamentos recebidos)" valor={brl(p.caixa.entrou)} />

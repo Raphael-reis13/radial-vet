@@ -72,6 +72,15 @@ export type Atendimento = {
   laudo_status: "pendente" | "enviado";
   laudo_data: string | null;
   status_cobranca: "aberto" | "fechado" | "nf_emitida" | "pago";
+  /** Número sequencial do atendimento ("ordem de serviço"). Vem da migração 014. */
+  numero?: number;
+  /** Como foi pago (migrações 010 e 014). */
+  data_pagamento?: string | null;
+  forma_pagamento?: string | null;
+  conta_recebimento?: string | null;
+  obs_pagamento?: string | null;
+  /** true = quitado junto com o fechamento; false = pago individualmente. */
+  pago_via_fechamento?: boolean;
   observacoes: string | null;
   origem: string;
   fechamento_id: string | null;

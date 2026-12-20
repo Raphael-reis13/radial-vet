@@ -1,6 +1,7 @@
 import { buscarTudo } from "./paginacao";
 import { vencimentoPadrao } from "./datas";
 import { carregarConfig, exigirUsuario, intervaloMes, type Atendimento, type Clinica, type Config } from "./dados";
+import { totaisPagamento } from "./resumo";
 
 export type StatusFechamento = "rascunho" | "enviado" | "conferido" | "nf_emitida" | "pago";
 
@@ -67,6 +68,8 @@ export type FechamentoCompleto = {
   atendimentos: LinhaAtendimento[];
   total: number;
   projecoes: number;
+  /** Quanto já foi pago e quanto falta cobrar (total − pagos = pendente). */
+  pagamento: ReturnType<typeof totaisPagamento>;
   /** Atendimentos do mês/clínica lançados depois do fechamento (ainda não incluídos). */
   naoIncluidos: number;
   /** Relatório de conferência de um mês que ainda não foi fechado (não existe fechamento gravado). */
@@ -100,6 +103,7 @@ export async function carregarPrevia(clinicaId: string, mes: string): Promise<Fe
     fechamento, clinica: clinica as Clinica, config, atendimentos: lista,
     total: lista.reduce((s, a) => s + Number(a.valor), 0),
     projecoes: lista.reduce((s, a) => s + a.projecoes, 0),
+    pagamento: totaisPagamento(lista),
     naoIncluidos: 0,
     previa: !real,
   };
@@ -143,6 +147,7 @@ export async function carregarFechamento(id: string): Promise<FechamentoCompleto
     atendimentos: lista,
     total: lista.reduce((s, a) => s + Number(a.valor), 0),
     projecoes: lista.reduce((s, a) => s + a.projecoes, 0),
+    pagamento: totaisPagamento(lista),
     naoIncluidos: count ?? 0,
   };
 }

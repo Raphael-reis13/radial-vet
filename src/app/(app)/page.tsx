@@ -8,6 +8,7 @@ import { AjudaImposto } from "@/components/ajuda-imposto";
 import { estimarDoPeriodo } from "@/lib/imposto-dados";
 import { LinhaClicavel } from "@/components/linha-clicavel";
 import { QuemDeve } from "@/components/quem-deve";
+import { percentual } from "@/lib/resumo";
 import { carregarAReceber } from "@/lib/a-receber";
 import { carregarConfig, dataBR, exigirUsuario, hojeISO, intervaloMes, type Atendimento } from "@/lib/dados";
 
@@ -77,7 +78,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
         <Indicador href="/configuracoes" rotulo={config.imposto_modo === "fixo" ? `Impostos (${Number(config.aliquota_imposto)}%)` : "Impostos (estimado)"} valor={brl(imposto)}
           detalhe={est.alertaFatorR ? "atenção: Fator R abaixo de 28%" : config.imposto_modo === "fixo" ? "alíquota fixa" : `DAS ${brl(est.das)} + INSS ${brl(est.inss)}`}
           ajuda={<AjudaImposto r={est} modo={config.imposto_modo ?? "simples"} anexo={config.simples_anexo ?? "3"} />} />
-        <Indicador href={`/financeiro?tipo=mes&mes=${mes}`} rotulo="Lucro previsto" valor={brl(lucro)} detalhe="faturado − repasse − impostos − despesas" />
+        <Indicador href={`/financeiro?tipo=mes&mes=${mes}`} rotulo="Lucro previsto" valor={brl(lucro)} detalhe={`${percentual(lucro, faturado)} do faturamento · faturado − repasse − impostos − despesas`} />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

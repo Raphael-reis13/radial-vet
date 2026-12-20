@@ -7,6 +7,9 @@ import { dataBR, exigirUsuario, hojeISO, intervaloMes, STATUS_COBRANCA, type Ate
 import { FiltroMulti } from "@/components/filtro-multi";
 import { LinhaClicavel } from "@/components/linha-clicavel";
 import { OpcoesAtendimento } from "./opcoes";
+import { ListaContas } from "./pagamento";
+import { contasUsadas } from "@/lib/contas";
+import { rotuloNumero } from "@/lib/pagamento";
 import { BotaoNovoAtendimento } from "../novo-atendimento";
 
 type Filtros = { [k: string]: string | string[] | undefined };
@@ -19,6 +22,10 @@ const COR_COBRANCA: Record<string, string> = {
 };
 
 const primeiro = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+const dadosPagamento = (a: Atendimento) => ({
+  forma_pagamento: a.forma_pagamento, conta_recebimento: a.conta_recebimento, obs_pagamento: a.obs_pagamento, data_pagamento: a.data_pagamento,
+});
 
 export default async function Atendimentos({ searchParams }: { searchParams: Promise<Filtros> }) {
   const f = await searchParams;
@@ -54,14 +61,16 @@ export default async function Atendimentos({ searchParams }: { searchParams: Pro
     if (fLaudo.length) q = q.in("laudo_status", fLaudo);
     if (fExame.length) q = q.in("tipo_exame", fExame);
     if (soPlantao) q = q.eq("plantao", true);
-    if (busca) q = q.or(`animal_nome.ilike.%${busca}%,tutor_nome.ilike.%${busca}%`);
+    if (busca) q = q.or(`animal_nome.ilike.%${busca}%,tutor_nome.ilike.%${busca}%${/^\d{1,9}$/.test(busca) ? `,numero.eq.${busca}` : ""}`);
     return q;
   };
 
-  const [data, { data: clinicas }, { data: laudistas }] = await Promise.all([
+  const hoje = hojeISO();
+  const [data, { data: clinicas }, { data: laudistas }, contas] = await Promise.all([
     buscarTudo((de, ate) => montarConsulta().range(de, ate)),
     supabase.from("clinicas").select("id, nome").order("nome"),
     supabase.from("laudistas").select("id, nome").order("nome"),
+    contasUsadas(supabase),
   ]);
   type Linha = Atendimento & { clinicas: { nome: string } | null; laudistas: { nome: string } | null };
   const lista = data as unknown as Linha[];
@@ -74,6 +83,7 @@ export default async function Atendimentos({ searchParams }: { searchParams: Pro
         <h1 className="text-2xl font-bold text-marinho">Atendimentos</h1>
         <BotaoNovoAtendimento className="btn-primario">+ Novo</BotaoNovoAtendimento>
       </div>
+      <ListaContas contas={contas} />
       {primeiro(f.salvo) && <p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">Atendimento salvo.</p>}
 
       <form className="card grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -93,7 +103,7 @@ export default async function Atendimentos({ searchParams }: { searchParams: Pro
           opcoes={[{ valor: "raio_x", rotulo: "Raio-X" }, { valor: "ecg", rotulo: "ECG" }]} />
         <div>
           <label className="rotulo">Buscar</label>
-          <input name="busca" defaultValue={busca ?? ""} placeholder="Animal ou tutor" className="campo" />
+          <input name="busca" defaultValue={busca ?? ""} placeholder="Animal, tutor ou nº" className="campo" />
         </div>
         <label className="flex items-end gap-2 pb-2 text-sm font-semibold">
           <input type="checkbox" name="plantao" value="1" defaultChecked={soPlantao} className="h-5 w-5 accent-turquesa" /> Só plantão
@@ -120,7 +130,7 @@ export default async function Atendimentos({ searchParams }: { searchParams: Pro
               <li key={a.id} className="relative">
                 <Link href={`/atendimentos/${a.id}`} className="card block pr-12">
                   <div className="flex justify-between">
-                    <span className="font-semibold">{a.animal_nome}{a.tutor_nome && <span className="font-normal text-slate-500"> / {a.tutor_nome}</span>}</span>
+                    <span className="font-semibold">{a.numero ? <span className="mr-1 text-xs font-normal text-slate-400">{rotuloNumero(a.numero)}</span> : null}{a.animal_nome}{a.tutor_nome && <span className="font-normal text-slate-500"> / {a.tutor_nome}</span>}</span>
                     <span className="font-bold">{brl(a.valor)}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-500">
@@ -133,7 +143,8 @@ export default async function Atendimentos({ searchParams }: { searchParams: Pro
                   </div>
                 </Link>
                 <div className="absolute right-2 bottom-2">
-                  <OpcoesAtendimento id={a.id} nome={a.animal_nome} laudo={a.laudo_status} cobranca={a.status_cobranca} noFechamento={!!a.fechamento_id} />
+                  <OpcoesAtendimento id={a.id} nome={a.animal_nome} laudo={a.laudo_status} cobranca={a.status_cobranca} noFechamento={!!a.fechamento_id}
+                    hoje={hoje} viaFechamento={a.pago_via_fechamento} pagamento={dadosPagamento(a)} />
                 </div>
               </li>
             ))}
@@ -144,13 +155,14 @@ export default async function Atendimentos({ searchParams }: { searchParams: Pro
             <table className="tabela">
               <thead>
                 <tr>
-                  <th>Data</th><th>Clínica</th><th>Pet / Tutor</th><th>Exame</th><th className="text-right">Valor</th>
+                  <th>Nº</th><th>Data</th><th>Clínica</th><th>Pet / Tutor</th><th>Exame</th><th className="text-right">Valor</th>
                   <th>Laudista</th><th>Laudo</th><th>Cobrança</th><th />
                 </tr>
               </thead>
               <tbody>
                 {lista.map((a) => (
                   <LinhaClicavel key={a.id} href={`/atendimentos/${a.id}`} className="hover:bg-slate-50">
+                    <td className="whitespace-nowrap text-xs text-slate-400">{a.numero ?? ""}</td>
                     <td className="whitespace-nowrap font-medium text-marinho">
                       {dataBR(a.data)}
                       {a.hora && <span className="ml-1 text-xs font-normal text-slate-400">{a.hora.slice(0, 5)}</span>}
@@ -172,7 +184,8 @@ export default async function Atendimentos({ searchParams }: { searchParams: Pro
                     </td>
                     <td><span className={`selo ${COR_COBRANCA[a.status_cobranca]}`}>{STATUS_COBRANCA[a.status_cobranca]}</span></td>
                     <td className="text-right">
-                      <OpcoesAtendimento id={a.id} nome={a.animal_nome} laudo={a.laudo_status} cobranca={a.status_cobranca} noFechamento={!!a.fechamento_id} />
+                      <OpcoesAtendimento id={a.id} nome={a.animal_nome} laudo={a.laudo_status} cobranca={a.status_cobranca} noFechamento={!!a.fechamento_id}
+                    hoje={hoje} viaFechamento={a.pago_via_fechamento} pagamento={dadosPagamento(a)} />
                     </td>
                   </LinhaClicavel>
                 ))}

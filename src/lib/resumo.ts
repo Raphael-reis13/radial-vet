@@ -13,6 +13,35 @@ export function separarRecebido(lista: { valor: number | string; status_cobranca
 
 export const arred = (n: number) => Math.round(n * 100) / 100;
 
+/** "62,4%": quanto `parte` representa de `total`. Sem faturamento (total zero) não dá para calcular: devolve "—". */
+export function percentual(parte: number, total: number): string {
+  if (!(total > 0)) return "—";
+  return (parte / total * 100).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%";
+}
+
+type LinhaPaga = { valor: number | string; status_cobranca: string; pago_via_fechamento?: boolean | null };
+
+/**
+ * Quanto do total já foi pago e quanto falta cobrar (total − pagos = pendente).
+ * `pagoAntes` é o que foi pago individualmente (fora do pagamento do fechamento): é o que o fechamento
+ * não vai receber de novo, então `esperadoNoFechamento` = total − pagoAntes.
+ */
+export function totaisPagamento(lista: LinhaPaga[]) {
+  let total = 0, pago = 0, pagoAntes = 0, qtdPagos = 0;
+  for (const a of lista) {
+    const v = Number(a.valor);
+    total += v;
+    if (a.status_cobranca === "pago") {
+      pago += v; qtdPagos++;
+      if (!a.pago_via_fechamento) pagoAntes += v;
+    }
+  }
+  return {
+    total: arred(total), pago: arred(pago), pendente: arred(total - pago), qtdPagos,
+    pagoAntes: arred(pagoAntes), esperadoNoFechamento: arred(total - pagoAntes),
+  };
+}
+
 /** Saldo de caixa: o que entrou menos o que de fato saiu (repasses e despesas pagos). */
 export function saldoCaixa(c: { entrou: number; repassesPagos: number; despesasPagas: number }) {
   return arred(c.entrou - c.repassesPagos - c.despesasPagas);

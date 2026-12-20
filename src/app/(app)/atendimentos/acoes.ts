@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { carregarConfig, exigirUsuario, hojeISO } from "@/lib/dados";
 import { carregarRegioesExtras, REGIOES_PADRAO } from "@/lib/regioes";
 import { calcularValor, tabelaDaClinica, type TipoExame } from "@/lib/precos";
+import { contasUsadas } from "@/lib/contas";
 
 export type EstadoForm = { erro?: string; ok?: boolean; continuar?: boolean; vez?: number };
 
@@ -46,6 +47,9 @@ export async function salvarAtendimento(_: EstadoForm, f: FormData): Promise<Est
   if (!animal_nome) return { erro: "Informe o nome do animal." };
   if (!data) return { erro: "Informe a data." };
   if (tipo_exame === "raio_x" && projecoes < 1) return { erro: "Raio-x precisa de pelo menos 1 projeção." };
+  if (f.get("status_cobranca") === "pago" && !texto(f, "forma_pagamento") && !(id && (await jaEstavaPago(supabase, id)))) {
+    return { erro: "Informe a forma de pagamento (Pix, boleto, cartão...)." };
+  }
   if (!id) {
     if (!texto(f, "especie")) return { erro: "Informe a espécie." };
     if (!texto(f, "raca")) return { erro: "Informe a raça." };
@@ -135,7 +139,10 @@ export async function salvarAtendimento(_: EstadoForm, f: FormData): Promise<Est
     ? await supabase.from("atendimentos").update(registro).eq("id", id).select("id").single()
     : await supabase.from("atendimentos").insert(registro).select("id").single();
   if (error) return { erro: "Não foi possível salvar: " + error.message };
-  if (salvo && "status_cobranca" in registro) await registrarDataPagamento(supabase, salvo.id as string, String(registro.status_cobranca));
+  if (salvo && "status_cobranca" in registro) {
+    const { error: erroPg } = await gravarDadosPagamento(supabase, salvo.id as string, String(registro.status_cobranca), f);
+    if (erroPg) return { erro: "O atendimento foi salvo, mas não consegui gravar o pagamento: " + erroPg.message + " (a migração 014 foi rodada?)" };
+  }
 
   // região digitada à mão vira opção nas próximas vezes (ignora erro: já existe, ou migração 004 ainda não rodou)
   if (registro.regiao && !REGIOES_PADRAO.includes(registro.regiao)) await supabase.from("regioes").insert({ nome: registro.regiao });
@@ -175,40 +182,90 @@ export async function alterarLaudo(f: FormData) {
   revalidatePath("/", "layout");
 }
 
-/** Muda a cobrança de um atendimento solto. Se ele já está num fechamento, quem manda é o fechamento. */
+/** Muda a cobrança de um atendimento solto (menos para "pago", que pede a forma de pagamento). Se está num fechamento, quem manda é o fechamento. */
 export async function alterarCobranca(f: FormData) {
   const { supabase } = await exigirUsuario();
   const id = String(f.get("id"));
   const status = String(f.get("status"));
-  if (!["aberto", "fechado", "nf_emitida", "pago"].includes(status)) return;
+  if (!["aberto", "fechado", "nf_emitida"].includes(status)) return;
   const { data } = await supabase.from("atendimentos").select("fechamento_id").eq("id", id).single();
   if (data?.fechamento_id) return;
-  await supabase.from("atendimentos").update({ status_cobranca: status }).eq("id", id);
-  await registrarDataPagamento(supabase, id, status);
+  await supabase.from("atendimentos").update({ status_cobranca: status, ...PAGAMENTO_LIMPO }).eq("id", id);
   revalidatePath("/", "layout");
 }
 
+const PAGAMENTO_LIMPO = {
+  data_pagamento: null, forma_pagamento: null, conta_recebimento: null, obs_pagamento: null, pago_via_fechamento: false,
+};
+
+type Supabase = Awaited<ReturnType<typeof exigirUsuario>>["supabase"];
+
+async function jaEstavaPago(supabase: Supabase, id: string) {
+  const { data } = await supabase.from("atendimentos").select("status_cobranca").eq("id", id).maybeSingle();
+  return data?.status_cobranca === "pago";
+}
+
+/** Guarda (ou limpa) os dados do pagamento conforme a cobrança escolhida no formulário do atendimento. */
+async function gravarDadosPagamento(supabase: Supabase, id: string, status: string, f: FormData) {
+  if (status !== "pago") return supabase.from("atendimentos").update(PAGAMENTO_LIMPO).eq("id", id);
+  return supabase.from("atendimentos").update({
+    data_pagamento: texto(f, "data_pagamento") ?? hojeISO(),
+    forma_pagamento: texto(f, "forma_pagamento"),
+    conta_recebimento: texto(f, "conta_recebimento"),
+    obs_pagamento: texto(f, "obs_pagamento"),
+    pago_via_fechamento: false,
+  }).eq("id", id);
+}
+
+export type EstadoPagamento = { erro?: string; ok?: string };
+
 /**
- * Guarda a data em que um atendimento avulso foi pago (para o caixa) e limpa se deixou de estar pago.
- * Não derruba o salvamento se a migração 010 ainda não foi rodada.
+ * Registra que um atendimento foi pago, com a forma (Pix, boleto, cartão...), a conta que recebeu e observações.
+ * Vale também para atendimento que já está num fechamento: a clínica pode pagar alguns antes do resto.
  */
-async function registrarDataPagamento(supabase: Awaited<ReturnType<typeof exigirUsuario>>["supabase"], id: string, status: string) {
-  try {
-    if (status === "pago") await supabase.from("atendimentos").update({ data_pagamento: hojeISO() }).eq("id", id).is("data_pagamento", null);
-    else await supabase.from("atendimentos").update({ data_pagamento: null }).eq("id", id);
-  } catch {
-    /* sem a coluna: o caixa usa a data do atendimento */
+export async function registrarPagamento(_: EstadoPagamento, f: FormData): Promise<EstadoPagamento> {
+  const { supabase } = await exigirUsuario();
+  const id = texto(f, "id");
+  const forma = texto(f, "forma_pagamento");
+  if (!id) return { erro: "Atendimento não encontrado." };
+  if (!forma) return { erro: "Escolha a forma de pagamento." };
+  const { error } = await supabase.from("atendimentos").update({
+    status_cobranca: "pago",
+    pago_via_fechamento: false,
+    data_pagamento: texto(f, "data_pagamento") ?? hojeISO(),
+    forma_pagamento: forma,
+    conta_recebimento: texto(f, "conta_recebimento"),
+    obs_pagamento: texto(f, "obs_pagamento"),
+  }).eq("id", id);
+  if (error) return { erro: "Não foi possível registrar: " + error.message + " (a migração 014 foi rodada?)" };
+  revalidatePath("/", "layout");
+  return { ok: "Pagamento registrado." };
+}
+
+/** Desfaz o "pago" de um atendimento (menos se foi quitado junto com o fechamento: aí é pelo fechamento). */
+export async function desfazerPagamento(f: FormData) {
+  const { supabase } = await exigirUsuario();
+  const id = String(f.get("id"));
+  const { data } = await supabase.from("atendimentos").select("fechamento_id, pago_via_fechamento").eq("id", id).maybeSingle();
+  if (!data || data.pago_via_fechamento) return;
+  let status = "aberto";
+  if (data.fechamento_id) {
+    const { data: fech } = await supabase.from("fechamentos").select("status").eq("id", data.fechamento_id).maybeSingle();
+    status = fech?.status === "nf_emitida" ? "nf_emitida" : "fechado";
   }
+  await supabase.from("atendimentos").update({ status_cobranca: status, ...PAGAMENTO_LIMPO }).eq("id", id);
+  revalidatePath("/", "layout");
 }
 
 /** Dados para montar o formulário de novo atendimento dentro da janela (buscados só quando ela abre). */
 export async function carregarDadosFormulario() {
   const { supabase } = await exigirUsuario();
-  const [config, { data: clinicas }, { data: laudistas }, regioesExtras] = await Promise.all([
+  const [config, { data: clinicas }, { data: laudistas }, regioesExtras, contas] = await Promise.all([
     carregarConfig(),
     supabase.from("clinicas").select("*").eq("ativo", true).order("nome"),
     supabase.from("laudistas").select("*").eq("ativo", true).order("nome"),
     carregarRegioesExtras(supabase),
+    contasUsadas(supabase),
   ]);
-  return { config, clinicas: clinicas ?? [], laudistas: laudistas ?? [], regioesExtras, hoje: hojeISO() };
+  return { config, clinicas: clinicas ?? [], laudistas: laudistas ?? [], regioesExtras, contas, hoje: hojeISO() };
 }

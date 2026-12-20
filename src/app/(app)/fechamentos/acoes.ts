@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { exigirUsuario, hojeISO, intervaloMes } from "@/lib/dados";
 import { mesValido, STATUS_FECHAMENTO, type StatusFechamento } from "@/lib/fechamento";
 import { buscarTudo } from "@/lib/paginacao";
+import { totaisPagamento } from "@/lib/resumo";
 
 type Estado = { erro?: string; ok?: string };
 
@@ -77,10 +78,11 @@ export async function salvarFechamento(_: Estado, f: FormData): Promise<Estado> 
   if (status === "pago") {
     data_pagamento ??= hojeISO();
     if (valor_pago === null) {
+      // o que a clínica já pagou atendimento por atendimento não entra de novo: só o que ainda estava pendente
       const lista = await buscarTudo((de, ate) =>
-        supabase.from("atendimentos").select("valor").eq("fechamento_id", id).order("id").range(de, ate),
+        supabase.from("atendimentos").select("valor, status_cobranca, pago_via_fechamento").eq("fechamento_id", id).order("id").range(de, ate),
       );
-      valor_pago = Math.round(lista.reduce((s, a) => s + Number(a.valor), 0) * 100) / 100;
+      valor_pago = totaisPagamento(lista).esperadoNoFechamento;
     }
   } else {
     // voltou atrás (ex.: pago -> NF emitida): limpa os dados de pagamento

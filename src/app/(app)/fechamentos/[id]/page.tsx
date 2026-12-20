@@ -2,7 +2,10 @@ import Link from "next/link";
 import { SeletorData } from "@/components/calendario";
 import { notFound } from "next/navigation";
 import { brl } from "@/lib/precos";
-import { dataBR, hojeISO } from "@/lib/dados";
+import { dataBR, exigirUsuario, hojeISO } from "@/lib/dados";
+import { contasUsadas } from "@/lib/contas";
+import { descricaoPagamento } from "@/lib/pagamento";
+import { BotaoPagamento, ListaContas } from "../../atendimentos/pagamento";
 import { COR_FECHAMENTO, carregarFechamento, descricaoExame, nomeMes, observacaoLinha, STATUS_FECHAMENTO } from "@/lib/fechamento";
 import { FormAcao } from "@/components/form-acao";
 import { BotaoExcluir } from "@/components/botao-excluir";
@@ -14,8 +17,12 @@ export default async function DetalheFechamento({ params }: { params: Promise<{ 
   const { id } = await params;
   const d = await carregarFechamento(id);
   if (!d) notFound();
-  const { fechamento: f, clinica, config, atendimentos, total, projecoes, naoIncluidos } = d;
-  const diferenca = f.status === "pago" && f.valor_pago !== null ? Number(f.valor_pago) - total : 0;
+  const { fechamento: f, clinica, config, atendimentos, total, projecoes, naoIncluidos, pagamento } = d;
+  const { supabase } = await exigirUsuario();
+  const contas = await contasUsadas(supabase);
+  const hoje = hojeISO();
+  // o que o fechamento deveria receber = total menos o que a clínica já tinha pago atendimento por atendimento
+  const diferenca = f.status === "pago" && f.valor_pago !== null ? Number(f.valor_pago) - pagamento.esperadoNoFechamento : 0;
   const vencido = f.status !== "pago" && f.data_vencimento && f.data_vencimento < hojeISO();
 
   return (
@@ -45,10 +52,12 @@ export default async function DetalheFechamento({ params }: { params: Promise<{ 
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="card"><div className="rotulo">Atendimentos</div><div className="text-xl font-bold">{atendimentos.length}</div></div>
-        <div className="card"><div className="rotulo">Projeções</div><div className="text-xl font-bold">{projecoes}</div></div>
-        <div className="card"><div className="rotulo">Total</div><div className="text-xl font-bold text-marinho">{brl(total)}</div></div>
+      <ListaContas contas={contas} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <div className="card"><div className="rotulo">Atendimentos</div><div className="text-xl font-bold">{atendimentos.length}</div><div className="text-xs text-slate-400">{projecoes} projeções</div></div>
+        <div className="card"><div className="rotulo">Total do mês</div><div className="text-xl font-bold text-marinho">{brl(total)}</div></div>
+        <div className="card"><div className="rotulo">Já pago</div><div className="text-xl font-bold text-emerald-700">{brl(pagamento.pago)}</div><div className="text-xs text-slate-400">{pagamento.qtdPagos} de {atendimentos.length} atendimentos</div></div>
+        <div className="card"><div className="rotulo">A cobrar (pendente)</div><div className={`text-xl font-bold ${pagamento.pendente > 0 ? "text-amber-700" : "text-emerald-700"}`}>{brl(pagamento.pendente)}</div><div className="text-xs text-slate-400">total − já pago</div></div>
         <div className="card"><div className="rotulo">Vencimento</div><div className={`text-xl font-bold ${vencido ? "text-red-600" : ""}`}>{f.data_vencimento ? dataBR(f.data_vencimento) : "—"}</div>{clinica.condicao_pagamento && <div className="text-xs text-slate-400">{clinica.condicao_pagamento}</div>}</div>
       </div>
       {f.status === "pago" && (
@@ -85,26 +94,34 @@ export default async function DetalheFechamento({ params }: { params: Promise<{ 
             <textarea name="observacoes" rows={2} defaultValue={f.observacoes ?? ""} className="campo" />
           </div>
         </FormAcao>
-        <p className="mt-2 text-xs text-slate-400">Ao marcar &quot;NF emitida&quot; ou &quot;Pago&quot;, todos os atendimentos deste fechamento mudam de cobrança junto. Pago sem data/valor usa hoje e o total.</p>
+        <p className="mt-2 text-xs text-slate-400">Ao marcar &quot;NF emitida&quot; ou &quot;Pago&quot;, os atendimentos ainda pendentes mudam junto; os que já foram pagos antes continuam pagos, com a forma e a data deles. &quot;Pago&quot; sem valor usa só o que ainda estava pendente.</p>
       </section>
 
       <section className="card overflow-x-auto p-0">
         <table className="tabela">
-          <thead><tr><th>Data</th><th>Pet / Tutor</th><th>Exame</th><th>Obs.</th><th className="text-right">Valor</th></tr></thead>
+          <thead><tr><th>Nº</th><th>Data</th><th>Pet / Tutor</th><th>Exame</th><th>Obs.</th><th>Pagamento</th><th className="text-right">Valor</th></tr></thead>
           <tbody>
             {atendimentos.map((a) => (
               <LinhaClicavel key={a.id} href={`/atendimentos/${a.id}`} className="hover:bg-slate-50">
+                <td className="whitespace-nowrap text-xs text-slate-400">{a.numero ?? ""}</td>
                 <td className="whitespace-nowrap"><Link href={`/atendimentos/${a.id}`} className="font-medium text-marinho hover:underline">{dataBR(a.data)}</Link></td>
                 <td>{a.animal_nome} <span className="text-slate-400">/ {a.tutor_nome || "Não informado"}</span></td>
                 <td className="whitespace-nowrap">{descricaoExame(a)}</td>
                 <td className="text-xs text-slate-500">{observacaoLinha(a)}</td>
+                <td className="whitespace-nowrap">
+                  <BotaoPagamento id={a.id} nome={a.animal_nome} hoje={hoje} pago={a.status_cobranca === "pago"} viaFechamento={a.pago_via_fechamento}
+                    dados={{ forma_pagamento: a.forma_pagamento, conta_recebimento: a.conta_recebimento, obs_pagamento: a.obs_pagamento, data_pagamento: a.data_pagamento }} />
+                  {a.status_cobranca === "pago" && <span className="ml-1 text-xs text-slate-400">{descricaoPagamento(a)}</span>}
+                </td>
                 <td className="text-right font-semibold whitespace-nowrap">{brl(a.valor)}</td>
               </LinhaClicavel>
             ))}
-            {atendimentos.length === 0 && <tr><td colSpan={5} className="text-center text-slate-400">Sem atendimentos neste fechamento.</td></tr>}
+            {atendimentos.length === 0 && <tr><td colSpan={7} className="text-center text-slate-400">Sem atendimentos neste fechamento.</td></tr>}
           </tbody>
           <tfoot>
-            <tr><td colSpan={4} className="px-3 py-2 text-right text-sm font-bold">Total</td><td className="px-3 py-2 text-right font-bold text-marinho">{brl(total)}</td></tr>
+            <tr><td colSpan={6} className="px-3 py-1 text-right text-sm font-bold">Total</td><td className="px-3 py-1 text-right font-bold text-marinho">{brl(total)}</td></tr>
+            <tr><td colSpan={6} className="px-3 py-1 text-right text-sm text-slate-500">− Já pago</td><td className="px-3 py-1 text-right text-emerald-700">{brl(pagamento.pago)}</td></tr>
+            <tr><td colSpan={6} className="px-3 py-1 text-right text-sm font-bold">= A cobrar (pendente)</td><td className="px-3 py-1 text-right font-bold text-amber-700">{brl(pagamento.pendente)}</td></tr>
           </tfoot>
         </table>
       </section>

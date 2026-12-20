@@ -1,6 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { comparar, montarReceber, saldoCaixa, separarRecebido } from "./resumo.ts";
+import { comparar, montarReceber, percentual, saldoCaixa, separarRecebido, totaisPagamento } from "./resumo.ts";
+
+test("percentual do lucro sobre o faturamento", () => {
+  assert.equal(percentual(624, 1000), "62,4%");
+  assert.equal(percentual(-50, 1000), "-5,0%");
+  assert.equal(percentual(0, 1000), "0,0%");
+  assert.equal(percentual(100, 0), "—");
+});
+
+test("total, pagos e pendente (total − pagos = pendente)", () => {
+  const r = totaisPagamento([
+    { valor: 225, status_cobranca: "pago" },                           // pago antes, na hora
+    { valor: "175", status_cobranca: "pago", pago_via_fechamento: true }, // quitado com o fechamento
+    { valor: 125, status_cobranca: "fechado" },
+    { valor: 125, status_cobranca: "nf_emitida" },
+  ]);
+  assert.deepEqual(r, { total: 650, pago: 400, pendente: 250, qtdPagos: 2, pagoAntes: 225, esperadoNoFechamento: 425 });
+  assert.equal(totaisPagamento([]).pendente, 0);
+});
 
 test("separa o faturado em recebido e a receber", () => {
   const r = separarRecebido([
