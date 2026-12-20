@@ -138,6 +138,12 @@ export function comandoPagamento(texto: string, hoje: string, contas: string[] =
   if (aberto && !/\b(pago|paga|pagou)\b.*\b(aberto|pendente)\b/.test(n)) return { tipo: "aberto", numeros };
   if (!pago) return null;
 
+  return { tipo: "pago", numeros, ...detalhesPagamento(texto, hoje, contas) };
+}
+
+/** Forma, data e conta que aparecem numa fala (cada um null se não foi dito). Serve também para completar um pagamento pendente. */
+export function detalhesPagamento(texto: string, hoje: string, contas: string[] = []): { forma: string | null; data: string | null; conta: string | null } {
+  const n = normalizar(texto);
   // conta: uma já conhecida citada na fala, ou o que vem depois de "conta"
   let conta: string | null = null;
   for (const c of contas) {
@@ -147,7 +153,7 @@ export function comandoPagamento(texto: string, hoje: string, contas: string[] =
     const m = n.match(/\bconta (?:do |da |de |no |na )?([a-z][a-z0-9]*(?: (?!dia\b|data\b|hoje\b|ontem\b|em\b|pix\b|boleto\b|no\b|na\b|e\b)[a-z][a-z0-9]*)?)/);
     if (m) conta = m[1].split(" ").map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
   }
-  return { tipo: "pago", numeros, forma: formaFalada(n), data: dataFalada(texto, hoje), conta };
+  return { forma: formaFalada(n), data: dataFalada(texto, hoje), conta };
 }
 
 export type ComandoResumoClinica = { achado: Achado; mes: string };

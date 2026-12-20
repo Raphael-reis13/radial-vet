@@ -10,7 +10,7 @@ import { FORMAS_PAGAMENTO } from "@/lib/pagamento";
 import { contasUsadas } from "@/lib/contas";
 import { calcularValor, tabelaDaClinica } from "@/lib/precos";
 import { mesmoNumero } from "./numero.ts";
-import { acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoSimples, type ComandoPagamento } from "./texto.ts";
+import { acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoSimples, detalhesPagamento, type ComandoPagamento } from "./texto.ts";
 import { camposFaltando, moeda, rascunhoVazio, textoConfirmacao, textoEditar, type Rascunho } from "./rascunho.ts";
 import { extrairAtendimento, type Extracao } from "./extracao.ts";
 import { baixarMidia, enviarTexto } from "./meta.ts";
@@ -151,6 +151,19 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
   // Um áudio curto dizendo "sim" também vale
   const cmd = comandoSimples(texto);
 
+  // Pagamento que ficou faltando forma/data: a próxima mensagem completa (ex.: "Pix", "hoje", "conta Nubank")
+  const pendente = await lerPagamentoPendente(db, chave + SUFIXO_PAGAMENTO);
+  if (pendente && cmd !== "nao" && cmd !== "ajuda" && cmd !== "desfazer"
+    && !comandoPagamento(texto, hoje) && !comandoLaudo(texto) && !comandoResumoClinica(texto, listaClinicas, hoje)) {
+    const d = detalhesPagamento(texto, hoje, await contasUsadas(db));
+    if (d.forma || d.data || d.conta) {
+      const r = await mudarPagamento(db, {
+        ...pendente, forma: d.forma ?? pendente.forma, data: d.data ?? pendente.data, conta: d.conta ?? pendente.conta,
+      }, hoje, { chave: chave + SUFIXO_PAGAMENTO, usuarioId });
+      return void (await enviar(r.texto, r.voltar));
+    }
+  }
+
   if (cmd === "ajuda") return void (await enviar(textoAjuda(canal.origem)));
   if (cmd === "resumo_dia") return void (await enviar(await resumo(db, hoje, hoje, `hoje (${hoje.split("-").reverse().join("/")})`)));
   if (cmd === "resumo_mes") {
@@ -159,8 +172,9 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
   }
   if (cmd === "desfazer") return void (await enviar(await desfazer(db, usuarioId)));
   if (cmd === "nao") {
+    if (pendente) await db.from("whatsapp_rascunhos").delete().eq("numero", chave + SUFIXO_PAGAMENTO);
     if (rascunho) await db.from("whatsapp_rascunhos").delete().eq("numero", chave);
-    return void (await enviar(rascunho ? "Cancelado. Nada foi lançado." : "Não há nada pendente para cancelar."));
+    return void (await enviar(rascunho || pendente ? "Cancelado. Nada foi lançado." : "Não há nada pendente para cancelar."));
   }
   if (cmd === "editar") {
     if (!rascunho) return void (await enviar("Não há atendimento em andamento para editar. Mande os dados de um atendimento (ou /ajuda)."));
@@ -190,7 +204,7 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
   const pgPrimeiro = comandoPagamento(texto, hoje);
   if (pgPrimeiro) {
     const pg = pgPrimeiro.tipo === "pago" ? (comandoPagamento(texto, hoje, await contasUsadas(db)) ?? pgPrimeiro) : pgPrimeiro;
-    const r = await mudarPagamento(db, pg, hoje);
+    const r = await mudarPagamento(db, pg, hoje, { chave: chave + SUFIXO_PAGAMENTO, usuarioId });
     return void (await enviar(r.texto, r.voltar));
   }
 
@@ -271,24 +285,44 @@ async function marcarLaudos(db: SupabaseClient, numeros: number[], status: "envi
 }
 
 /** Marca atendimentos como pagos (com forma, data e conta) ou volta para em aberto, pelo número. */
-async function mudarPagamento(db: SupabaseClient, cmd: ComandoPagamento, hoje: string): Promise<{ texto: string; voltar?: Botao[][] }> {
+const SUFIXO_PAGAMENTO = "#pg";
+
+/** Pagamento que o usuário começou a registrar e ainda falta forma ou data (guardado como rascunho por 2 horas). */
+async function lerPagamentoPendente(db: SupabaseClient, chave: string): Promise<Extract<ComandoPagamento, { tipo: "pago" }> | null> {
+  const { data } = await db.from("whatsapp_rascunhos").select("dados, criado_em").eq("numero", chave).maybeSingle();
+  if (!data) return null;
+  if (Date.now() - new Date(data.criado_em as string).getTime() > VALIDADE_RASCUNHO_MS) {
+    await db.from("whatsapp_rascunhos").delete().eq("numero", chave);
+    return null;
+  }
+  return data.dados as Extract<ComandoPagamento, { tipo: "pago" }>;
+}
+
+async function mudarPagamento(db: SupabaseClient, cmd: ComandoPagamento, hoje: string, pend: { chave: string; usuarioId: string }): Promise<{ texto: string; voltar?: Botao[][] }> {
   const lista = cmd.numeros.map((n) => `${n}`).join(" e ");
   if (cmd.tipo === "pago") {
     const falta: string[] = [];
     if (!cmd.forma) falta.push("a *forma de pagamento*");
     if (!cmd.data) falta.push("a *data do pagamento*");
     if (falta.length) {
+      // guarda o que já foi dito; a próxima mensagem só precisa trazer o que falta
+      await db.from("whatsapp_rascunhos").upsert({ numero: pend.chave, usuario_id: pend.usuarioId, dados: cmd, criado_em: new Date().toISOString() });
       const contas = await contasUsadas(db);
+      const anotado = [`atendimento ${lista}`, cmd.forma, cmd.data ? cmd.data.split("-").reverse().join("/") : null, cmd.conta ? `conta ${cmd.conta}` : null].filter(Boolean).join(" · ");
+      const botoes: Botao[][] = [];
+      if (!cmd.forma) botoes.push(FORMAS_PAGAMENTO.slice(0, 6).map((f) => ({ texto: f, dado: f })));
+      if (!cmd.data) botoes.push([{ texto: "Hoje", dado: "hoje" }, { texto: "Ontem", dado: "ontem" }]);
+      botoes.push([{ texto: "❌ Cancelar", dado: "cancelar" }]);
       return { texto: [
-        `Para marcar como pago falta ${falta.join(" e ")}.`,
-        `Formas: ${FORMAS_PAGAMENTO.join(", ")}.`,
-        "Data: hoje, ontem, dia 10 ou 10/12.",
-        contas.length ? `Contas já usadas (opcional): ${contas.join(", ")}.` : "A conta que recebeu é opcional.",
-        "",
-        `Mande de novo, por exemplo: _atendimento ${lista} pago em ${cmd.forma ?? "Pix"} ${contas[0] ? `na conta ${contas[0]} ` : ""}${cmd.data ? "" : "hoje"}_`,
-      ].join("\n") };
+        `📝 Já anotei: ${anotado}.`,
+        `Falta ${falta.join(" e ")}. Mande só isso (texto ou áudio), ou toque num botão.`,
+        !cmd.forma ? `Formas: ${FORMAS_PAGAMENTO.join(", ")}.` : "",
+        !cmd.data ? "Data: hoje, ontem, dia 10 ou 10/12." : "",
+        !cmd.conta ? (contas.length ? `Conta (opcional): ${contas.join(", ")}.` : "A conta que recebeu é opcional.") : "",
+      ].filter(Boolean).join("\n"), voltar: botoes };
     }
-    if (cmd.data! > hoje) return { texto: "A data do pagamento não pode ser no futuro. Confira e mande de novo." };
+    if (cmd.data! > hoje) return { texto: "A data do pagamento não pode ser no futuro. Confira e mande de novo (ex.: hoje, ontem ou 10/12)." };
+    await db.from("whatsapp_rascunhos").delete().eq("numero", pend.chave);
   }
 
   const { data, error } = await db.from("atendimentos")

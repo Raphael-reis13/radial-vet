@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { chaveNumero, mesmoNumero } from "./numero.ts";
 import { assinaturaValida } from "./assinatura.ts";
-import { acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoSimples, dataFalada, normalizar } from "./texto.ts";
+import { acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoSimples, dataFalada, detalhesPagamento, normalizar } from "./texto.ts";
 import { camposFaltando, rascunhoVazio, textoConfirmacao } from "./rascunho.ts";
 
 test("número: com e sem o nono dígito são o mesmo (caso real da Meta)", () => {
@@ -88,6 +88,15 @@ test("comando de pagamento por texto ou áudio", () => {
   assert.equal(comandoPagamento("enviei o laudo do atendimento 15", hoje), null);
   assert.equal(comandoPagamento("Vetcenter, Thor, 3 projeções, pago em pix", hoje), null);
   assert.equal(comandoPagamento("pago em pix hoje", hoje), null); // sem número do atendimento
+});
+
+test("completar pagamento pendente com só o que faltava", () => {
+  const hoje = "2026-12-20";
+  assert.deepEqual(detalhesPagamento("Pix", hoje), { forma: "Pix", data: null, conta: null });
+  assert.deepEqual(detalhesPagamento("hoje", hoje), { forma: null, data: "2026-12-20", conta: null });
+  assert.deepEqual(detalhesPagamento("foi dia 10/12 na conta Nubank", hoje), { forma: null, data: "2026-12-10", conta: "Nubank" });
+  assert.deepEqual(detalhesPagamento("Cartão de crédito", hoje), { forma: "Cartão de crédito", data: null, conta: null });
+  assert.deepEqual(detalhesPagamento("bom dia", hoje), { forma: null, data: null, conta: null });
 });
 
 test("comando de resumo de clínica", () => {
