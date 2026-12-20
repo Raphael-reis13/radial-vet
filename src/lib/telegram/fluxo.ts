@@ -5,6 +5,9 @@ import { conversar, textoAjuda, type Canal, type Entrada } from "@/lib/whatsapp/
 import { baixarArquivo, enviarTexto, removerBotoes, responderBotao } from "./api";
 import { extrairCodigo, limparComando } from "./puro.ts";
 
+/** Quantos Telegrams (celulares) podem lançar em nome do mesmo perfil. */
+const MAX_TELEGRAMS_POR_PERFIL = 5;
+
 type Usuario = { id: number; username?: string; first_name?: string; last_name?: string };
 type ArquivoVoz = { file_id: string; mime_type?: string };
 
@@ -124,8 +127,13 @@ async function tratarSemVinculo(db: SupabaseClient, chatId: number, de: Usuario,
     return;
   }
 
-  // Um Telegram por usuário e um usuário por chat: limpa vínculos antigos de um e de outro.
-  await db.from("telegram_vinculos").delete().or(`chat_id.eq.${chatId},usuario_id.eq.${usuarioId}`);
+  // Um perfil pode ter até 5 Telegrams (cada pessoa no seu celular); cada chat pertence a um único perfil.
+  await db.from("telegram_vinculos").delete().eq("chat_id", chatId);
+  const { count } = await db.from("telegram_vinculos").select("id", { count: "exact", head: true }).eq("usuario_id", usuarioId);
+  if ((count ?? 0) >= MAX_TELEGRAMS_POR_PERFIL) {
+    await enviarTexto(chatId, `Este perfil já tem ${MAX_TELEGRAMS_POR_PERFIL} Telegrams vinculados. Em *Meu perfil* → *Automação Telegram*, desvincule um deles e gere um novo código.`);
+    return;
+  }
   const nome = [de.first_name, de.last_name].filter(Boolean).join(" ") || null;
   const { error } = await db.from("telegram_vinculos").insert({ usuario_id: usuarioId, chat_id: chatId, username: de.username ?? null, nome });
   if (error) throw new Error("telegram_vinculos: " + error.message + " (a migração 013 foi rodada?)");

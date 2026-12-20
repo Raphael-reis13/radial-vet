@@ -51,10 +51,12 @@ export async function gerarCodigoTelegram(): Promise<void> {
   revalidatePath("/", "layout");
 }
 
-/** Telegram: remove o vínculo (o bot deixa de aceitar mensagens desse chat). */
-export async function desvincularTelegram(): Promise<void> {
+/** Telegram: remove um vínculo (o bot deixa de aceitar mensagens desse celular). Sem `id`, remove todos do perfil. */
+export async function desvincularTelegram(f: FormData): Promise<void> {
   const { supabase, user } = await exigirUsuario();
-  await supabase.from("telegram_vinculos").delete().eq("usuario_id", user.id);
+  const id = String(f.get("id") ?? "");
+  const q = supabase.from("telegram_vinculos").delete().eq("usuario_id", user.id);
+  await (id ? q.eq("id", id) : q);
   await supabase.from("telegram_codigos").delete().eq("usuario_id", user.id);
   revalidatePath("/", "layout");
 }
