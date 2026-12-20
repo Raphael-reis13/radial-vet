@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import { dataBR } from "./dados";
 import { descricaoExame, nomeMes, observacaoLinha, type FechamentoCompleto } from "./fechamento";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { carregarLogo } from "./marca";
 import { brl } from "./precos";
 import { blocosDeForma, lerFormas, type FormaCobranca } from "./forma-cobranca";
@@ -52,12 +53,12 @@ export function cortar(texto: string, fonte: PDFFont, tam: number, largura: numb
 }
 
 /** Gera o PDF de cobrança de uma clínica em um mês, com a marca da Radial Vet. */
-export async function gerarPdfFechamento(d: FechamentoCompleto, opcoes: { formas?: FormaCobranca[] } = {}): Promise<Uint8Array> {
+export async function gerarPdfFechamento(d: FechamentoCompleto, opcoes: { formas?: FormaCobranca[]; db?: SupabaseClient } = {}): Promise<Uint8Array> {
   const { fechamento: f, clinica, config, atendimentos, total, projecoes, pagamento } = d;
   const pdf = await PDFDocument.create();
   const normal = await pdf.embedFont(StandardFonts.Helvetica);
   const negrito = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const marca = await carregarLogo();
+  const marca = await carregarLogo(opcoes.db);
   const logo = marca ? (marca.tipo === "png" ? await pdf.embedPng(marca.bytes) : await pdf.embedJpg(marca.bytes)) : null;
 
   const titulo = `Fechamento de ${nomeMes(f.mes)}`;

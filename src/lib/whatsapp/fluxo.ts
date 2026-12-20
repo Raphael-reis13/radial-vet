@@ -3,9 +3,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { buscarTudo } from "@/lib/paginacao";
 import { hojeISO, intervaloMes } from "@/lib/dados";
+import { carregarPrevia, nomeArquivo, nomeMes, STATUS_FECHAMENTO } from "@/lib/fechamento";
+import { gerarPdfFechamento } from "@/lib/pdf-fechamento";
+import { lerFormas } from "@/lib/forma-cobranca";
+import { FORMAS_PAGAMENTO } from "@/lib/pagamento";
+import { contasUsadas } from "@/lib/contas";
 import { calcularValor, tabelaDaClinica } from "@/lib/precos";
 import { mesmoNumero } from "./numero.ts";
-import { acharPorNome, comandoLaudo, comandoSimples } from "./texto.ts";
+import { acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoSimples, type ComandoPagamento } from "./texto.ts";
 import { camposFaltando, moeda, rascunhoVazio, textoConfirmacao, textoEditar, type Rascunho } from "./rascunho.ts";
 import { extrairAtendimento, type Extracao } from "./extracao.ts";
 import { baixarMidia, enviarTexto } from "./meta.ts";
@@ -34,6 +39,8 @@ export type Canal = {
   usuarioId: string;
   enviar: (texto: string, botoes?: Botao[][]) => Promise<void>;
   baixarAudio: () => Promise<{ bytes: ArrayBuffer; mime: string } | null>;
+  /** Envia um PDF no chat. Só o Telegram tem (o WhatsApp responde só com texto). */
+  enviarArquivo?: (bytes: Uint8Array, nome: string, legenda?: string) => Promise<boolean>;
 };
 
 export type Entrada = { tipo: string; texto?: string };
@@ -50,6 +57,10 @@ export function textoAjuda(origem: Canal["origem"]): string {
     EXEMPLO,
     "",
     "*Laudo enviado:* mande (texto ou áudio) _enviei o laudo do atendimento 15_. Vários de uma vez: _enviei os laudos dos atendimentos 15, 16 e 17_. Para voltar: _laudo do atendimento 15 pendente_. O número (Nº) aparece na lista de atendimentos e na mensagem de lançamento.",
+    "",
+    `*Pagamento:* _atendimento 15 pago em Pix na conta Nubank dia 10/12_. Obrigatórios: *forma* (${FORMAS_PAGAMENTO.join(", ")}) e *data* (hoje, ontem, dia 10, 10/12...). A conta é opcional. Vários: _atendimentos 15 e 16 pagos no boleto hoje_. Para voltar: _atendimento 15 em aberto_.`,
+    "",
+    "*Resumo da clínica (com PDF):* _resumo da clínica AmiPets_ (até hoje). Outro mês: _fechamento da Vetcenter mês passado_ ou _cobrança da Petlar em outubro_. Mostra total, pago e pendente" + (origem === "telegram" ? " e manda o PDF." : "; o PDF você baixa pelo sistema."),
     "",
     "Campos obrigatórios: clínica, animal, espécie, raça, idade, laudista e, no raio-x, projeções e região. Se faltar algo, eu peço.",
     "Eu respondo com o resumo e o valor. Responda *SIM* para lançar, *NÃO* para cancelar, ou mande a correção (ou toque em *Editar*).",
@@ -175,6 +186,18 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
     return void (await enviar(r.texto, r.voltar));
   }
 
+  // "Atendimento 15 pago em Pix na conta X dia 10/12" / "atendimento 15 em aberto"
+  const pgPrimeiro = comandoPagamento(texto, hoje);
+  if (pgPrimeiro) {
+    const pg = pgPrimeiro.tipo === "pago" ? (comandoPagamento(texto, hoje, await contasUsadas(db)) ?? pgPrimeiro) : pgPrimeiro;
+    const r = await mudarPagamento(db, pg, hoje);
+    return void (await enviar(r.texto, r.voltar));
+  }
+
+  // "Resumo da clínica AmiPets" (com PDF no Telegram)
+  const pedidoClinica = comandoResumoClinica(texto, listaClinicas, hoje);
+  if (pedidoClinica) return void (await resumoDaClinica(db, canal, pedidoClinica.achado, pedidoClinica.mes, hoje, listaClinicas.map((c) => c.nome)));
+
   // Mensagem livre: a IA extrai os campos
   const ext = await extrairAtendimento({
     texto, hoje,
@@ -245,6 +268,121 @@ async function marcarLaudos(db: SupabaseClient, numeros: number[], status: "envi
     ? [[{ texto: status === "enviado" ? "↩️ Voltar para pendente" : "📨 Marcar como enviado", dado: `laudo do atendimento ${mudar[0].numero} ${status === "enviado" ? "pendente" : "enviado"}` }]]
     : undefined;
   return { texto: linhas.join("\n"), voltar };
+}
+
+/** Marca atendimentos como pagos (com forma, data e conta) ou volta para em aberto, pelo número. */
+async function mudarPagamento(db: SupabaseClient, cmd: ComandoPagamento, hoje: string): Promise<{ texto: string; voltar?: Botao[][] }> {
+  const lista = cmd.numeros.map((n) => `${n}`).join(" e ");
+  if (cmd.tipo === "pago") {
+    const falta: string[] = [];
+    if (!cmd.forma) falta.push("a *forma de pagamento*");
+    if (!cmd.data) falta.push("a *data do pagamento*");
+    if (falta.length) {
+      const contas = await contasUsadas(db);
+      return { texto: [
+        `Para marcar como pago falta ${falta.join(" e ")}.`,
+        `Formas: ${FORMAS_PAGAMENTO.join(", ")}.`,
+        "Data: hoje, ontem, dia 10 ou 10/12.",
+        contas.length ? `Contas já usadas (opcional): ${contas.join(", ")}.` : "A conta que recebeu é opcional.",
+        "",
+        `Mande de novo, por exemplo: _atendimento ${lista} pago em ${cmd.forma ?? "Pix"} ${contas[0] ? `na conta ${contas[0]} ` : ""}${cmd.data ? "" : "hoje"}_`,
+      ].join("\n") };
+    }
+    if (cmd.data! > hoje) return { texto: "A data do pagamento não pode ser no futuro. Confira e mande de novo." };
+  }
+
+  const { data, error } = await db.from("atendimentos")
+    .select("id, numero, animal_nome, valor, status_cobranca, fechamento_id, pago_via_fechamento, clinicas(nome)").in("numero", cmd.numeros);
+  if (error) {
+    console.error("[pagamento] erro:", error.message);
+    return { texto: "Não consegui consultar os atendimentos agora. Tente de novo ou use o sistema." };
+  }
+  type Linha = { id: string; numero: number; animal_nome: string; valor: number; status_cobranca: string; fechamento_id: string | null; pago_via_fechamento: boolean; clinicas: { nome: string } | null };
+  const achados = (data ?? []) as unknown as Linha[];
+  const desc = (a: Linha) => `• Nº ${a.numero} · ${a.animal_nome} · ${a.clinicas?.nome ?? "—"} · ${moeda(Number(a.valor))}`;
+  const naoAchei = cmd.numeros.filter((n) => !achados.some((a) => a.numero === n));
+  const linhas: string[] = [];
+  let voltar: Botao[][] | undefined;
+
+  if (cmd.tipo === "pago") {
+    const mudar = achados.filter((a) => a.status_cobranca !== "pago");
+    const jaPagos = achados.filter((a) => a.status_cobranca === "pago");
+    if (mudar.length) {
+      const { error: erroUp } = await db.from("atendimentos").update({
+        status_cobranca: "pago", pago_via_fechamento: false,
+        data_pagamento: cmd.data, forma_pagamento: cmd.forma, conta_recebimento: cmd.conta,
+      }).in("id", mudar.map((a) => a.id));
+      if (erroUp) {
+        console.error("[pagamento] erro ao atualizar:", erroUp.message);
+        return { texto: "Não consegui registrar o pagamento agora. Tente de novo ou use o sistema." };
+      }
+      const detalhe = [cmd.forma, cmd.conta ? `conta ${cmd.conta}` : null, cmd.data!.split("-").reverse().join("/")].filter(Boolean).join(" · ");
+      linhas.push(`✅ *Marcado como pago* (${detalhe}):`, ...mudar.map(desc));
+      if (mudar.length > 1) linhas.push(`Total: ${moeda(mudar.reduce((s, a) => s + Number(a.valor), 0))}`);
+      if (mudar.length === 1) voltar = [[{ texto: "↩️ Voltar para em aberto", dado: `atendimento ${mudar[0].numero} em aberto` }]];
+    }
+    if (jaPagos.length) linhas.push(`Já estava pago: ${jaPagos.map((a) => `Nº ${a.numero}`).join(", ")} (para trocar a forma, edite no sistema).`);
+  } else {
+    const mudar = achados.filter((a) => a.status_cobranca === "pago" && !a.pago_via_fechamento);
+    const viaFechamento = achados.filter((a) => a.status_cobranca === "pago" && a.pago_via_fechamento);
+    const jaAbertos = achados.filter((a) => a.status_cobranca !== "pago");
+    for (const a of mudar) {
+      let status = "aberto";
+      if (a.fechamento_id) {
+        const { data: f } = await db.from("fechamentos").select("status").eq("id", a.fechamento_id).maybeSingle();
+        status = f?.status === "nf_emitida" ? "nf_emitida" : "fechado";
+      }
+      await db.from("atendimentos").update({
+        status_cobranca: status, data_pagamento: null, forma_pagamento: null, conta_recebimento: null, obs_pagamento: null, pago_via_fechamento: false,
+      }).eq("id", a.id);
+    }
+    if (mudar.length) linhas.push("↩️ *Voltou para em aberto:*", ...mudar.map(desc));
+    if (viaFechamento.length) linhas.push(`⚠️ Nº ${viaFechamento.map((a) => a.numero).join(", ")} foi quitado junto com o fechamento: para desfazer, mude o status do fechamento no sistema.`);
+    if (jaAbertos.length) linhas.push(`Já estava em aberto: ${jaAbertos.map((a) => `Nº ${a.numero}`).join(", ")}.`);
+  }
+  if (naoAchei.length) linhas.push(`⚠️ Não encontrei o atendimento ${naoAchei.map((n) => `Nº ${n}`).join(", ")}. Confira o número na lista de atendimentos.`);
+  return { texto: linhas.join("\n"), voltar };
+}
+
+/** Relatório de cobrança de uma clínica no mês (até hoje, se for o mês atual): resumo em texto e PDF quando o canal aceita. */
+async function resumoDaClinica(db: SupabaseClient, canal: Canal, achado: ReturnType<typeof acharPorNome>, mes: string, hoje: string, nomes: string[]): Promise<void> {
+  if (achado.tipo === "nenhum") {
+    return void (await canal.enviar(`Não encontrei essa clínica. Cadastradas: ${nomes.join(", ")}.\nExemplo: _resumo da clínica ${nomes[0] ?? "Vetcenter"}_`));
+  }
+  if (achado.tipo === "ambiguo") {
+    return void (await canal.enviar(`Qual clínica? Encontrei: ${achado.nomes.join(", ")}. Mande de novo com o nome completo.`));
+  }
+  let dados;
+  try {
+    dados = await carregarPrevia(achado.id, mes, db);
+  } catch (e) {
+    console.error("[resumo clinica] erro:", e instanceof Error ? e.message : e);
+  }
+  if (!dados) return void (await canal.enviar("Não consegui montar o resumo agora. Tente de novo ou use o sistema."));
+
+  const p = dados.pagamento;
+  const periodo = mes === hoje.slice(0, 7) ? `${nomeMes(mes)} (até hoje, ${hoje.split("-").reverse().join("/")})` : nomeMes(mes);
+  const situacao = dados.previa ? "mês ainda não fechado (prévia)" : STATUS_FECHAMENTO[dados.fechamento.status].toLowerCase();
+  const texto = [
+    `📄 *${dados.clinica.nome}* — ${periodo}`,
+    dados.atendimentos.length === 0 ? "Nenhum atendimento neste período." : `${dados.atendimentos.length} atendimento(s) · ${dados.projecoes} projeção(ões)`,
+    `Total: ${moeda(p.total)}`,
+    `Já pago: ${moeda(p.pago)} (${p.qtdPagos})`,
+    `*Pendente: ${moeda(p.pendente)}*`,
+    `Situação: ${situacao}`,
+  ].join("\n");
+  await canal.enviar(texto);
+
+  if (dados.atendimentos.length === 0) return;
+  if (!canal.enviarArquivo) return void (await canal.enviar("O PDF você baixa pelo sistema (tela de Fechamentos)."));
+  try {
+    const pdf = await gerarPdfFechamento(dados, { formas: lerFormas(null, dados.config), db });
+    const ok = await canal.enviarArquivo(pdf, `${nomeArquivo(dados.clinica.nome, mes)}.pdf`, `Cobrança ${dados.clinica.nome} · ${nomeMes(mes)}`);
+    if (!ok) await canal.enviar("Não consegui enviar o PDF agora. Baixe pelo sistema (tela de Fechamentos).");
+  } catch (e) {
+    console.error("[resumo clinica] pdf:", e instanceof Error ? e.message : e);
+    await canal.enviar("Não consegui gerar o PDF agora. Baixe pelo sistema (tela de Fechamentos).");
+  }
 }
 
 /** Junta o que a IA achou nesta mensagem ao rascunho (só sobrescreve o que veio preenchido). */

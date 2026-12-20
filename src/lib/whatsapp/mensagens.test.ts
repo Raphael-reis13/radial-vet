@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { chaveNumero, mesmoNumero } from "./numero.ts";
 import { assinaturaValida } from "./assinatura.ts";
-import { acharPorNome, comandoLaudo, comandoSimples, normalizar } from "./texto.ts";
+import { acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoSimples, dataFalada, normalizar } from "./texto.ts";
 import { camposFaltando, rascunhoVazio, textoConfirmacao } from "./rascunho.ts";
 
 test("número: com e sem o nono dígito são o mesmo (caso real da Meta)", () => {
@@ -51,6 +51,57 @@ test("comando de laudo não confunde com lançamento de atendimento", () => {
   assert.equal(comandoLaudo("enviei o laudo"), null); // sem número
   assert.equal(comandoLaudo("atendimento 15"), null); // sem a palavra laudo
   assert.equal(comandoLaudo("laudo do atendimento 15"), null); // sem verbo de envio
+});
+
+test("datas faladas", () => {
+  const hoje = "2026-12-20";
+  assert.equal(dataFalada("hoje", hoje), "2026-12-20");
+  assert.equal(dataFalada("ontem", hoje), "2026-12-19");
+  assert.equal(dataFalada("anteontem", hoje), "2026-12-18");
+  assert.equal(dataFalada("dia 10/12", hoje), "2026-12-10");
+  assert.equal(dataFalada("em 5/11/2026", hoje), "2026-11-05");
+  assert.equal(dataFalada("10/12/26", hoje), "2026-12-10");
+  assert.equal(dataFalada("dia 10", hoje), "2026-12-10");
+  assert.equal(dataFalada("dia 25", hoje), "2026-11-25"); // 25/12 ainda não chegou
+  assert.equal(dataFalada("12 de novembro", hoje), "2026-11-12");
+  assert.equal(dataFalada("31/02", hoje), null);
+  assert.equal(dataFalada("sem data", hoje), null);
+});
+
+test("comando de pagamento por texto ou áudio", () => {
+  const hoje = "2026-12-20";
+  const contas = ["Nubank", "Itaú PJ"];
+  assert.deepEqual(comandoPagamento("Atendimento 15 pago em Pix na conta Nubank dia 10/12", hoje, contas),
+    { tipo: "pago", numeros: [15], forma: "Pix", data: "2026-12-10", conta: "Nubank" });
+  assert.deepEqual(comandoPagamento("Atendimentos 15, 16 e 17 pagos no boleto hoje", hoje),
+    { tipo: "pago", numeros: [15, 16, 17], forma: "Boleto", data: "2026-12-20", conta: null });
+  assert.deepEqual(comandoPagamento("atendimento 8 pago cartão de crédito ontem conta Itaú PJ", hoje, contas),
+    { tipo: "pago", numeros: [8], forma: "Cartão de crédito", data: "2026-12-19", conta: "Itaú PJ" });
+  assert.deepEqual(comandoPagamento("atendimento 8 pago pix na conta Inter dia 3/12", hoje),
+    { tipo: "pago", numeros: [8], forma: "Pix", data: "2026-12-03", conta: "Inter" });
+  // faltando forma e data: devolve o que entendeu (quem chama pergunta o resto)
+  assert.deepEqual(comandoPagamento("atendimento 15 pago", hoje),
+    { tipo: "pago", numeros: [15], forma: null, data: null, conta: null });
+  assert.deepEqual(comandoPagamento("atendimento 15 em aberto", hoje), { tipo: "aberto", numeros: [15] });
+  assert.deepEqual(comandoPagamento("atendimento 15 não foi pago", hoje), { tipo: "aberto", numeros: [15] });
+  // não confunde
+  assert.equal(comandoPagamento("enviei o laudo do atendimento 15", hoje), null);
+  assert.equal(comandoPagamento("Vetcenter, Thor, 3 projeções, pago em pix", hoje), null);
+  assert.equal(comandoPagamento("pago em pix hoje", hoje), null); // sem número do atendimento
+});
+
+test("comando de resumo de clínica", () => {
+  const clinicas = [{ id: "1", nome: "Vetcenter" }, { id: "2", nome: "AmiPets" }, { id: "3", nome: "Clínica Belo Horizonte" }];
+  const hoje = "2026-12-20";
+  assert.deepEqual(comandoResumoClinica("Quero ver um resumo da clínica AmiPets até a data atual", clinicas, hoje),
+    { achado: { tipo: "ok", id: "2", nome: "AmiPets" }, mes: "2026-12" });
+  assert.deepEqual(comandoResumoClinica("fechamento da Vetcenter mês passado", clinicas, hoje),
+    { achado: { tipo: "ok", id: "1", nome: "Vetcenter" }, mes: "2026-11" });
+  assert.deepEqual(comandoResumoClinica("cobrança da Vetcenter em outubro", clinicas, hoje),
+    { achado: { tipo: "ok", id: "1", nome: "Vetcenter" }, mes: "2026-10" });
+  assert.equal(comandoResumoClinica("resumo da clínica Xyz", clinicas, hoje)?.achado.tipo, "nenhum");
+  assert.equal(comandoResumoClinica("Vetcenter, Thor, 3 projeções, tórax", clinicas, hoje), null);
+  assert.equal(comandoResumoClinica("resumo hoje", clinicas, hoje), null);
 });
 
 test("achar cadastro pelo nome falado", () => {

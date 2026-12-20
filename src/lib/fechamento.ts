@@ -1,3 +1,4 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { buscarTudo } from "./paginacao";
 import { vencimentoPadrao } from "./datas";
 import { carregarConfig, exigirUsuario, intervaloMes, type Atendimento, type Clinica, type Config } from "./dados";
@@ -80,11 +81,12 @@ export type FechamentoCompleto = {
  * Relatório de cobrança de uma clínica num mês, mesmo sem fechar. Se o mês já foi fechado, usa o fechamento real
  * (mas lista todos os atendimentos do mês, inclusive os lançados depois).
  */
-export async function carregarPrevia(clinicaId: string, mes: string): Promise<FechamentoCompleto | null> {
-  const { supabase } = await exigirUsuario();
+export async function carregarPrevia(clinicaId: string, mes: string, db?: SupabaseClient): Promise<FechamentoCompleto | null> {
+  // Com `db` (o bot, que não tem login no navegador) usa esse cliente; senão, o do usuário logado.
+  const supabase = db ?? (await exigirUsuario()).supabase;
   const { inicio, fim } = intervaloMes(mes);
   const [config, { data: clinica }, atendimentos, { data: real }] = await Promise.all([
-    carregarConfig(),
+    db ? db.from("configuracoes").select("*").eq("id", 1).single().then((r) => r.data as Config) : carregarConfig(),
     supabase.from("clinicas").select("*").eq("id", clinicaId).maybeSingle(),
     buscarTudo((de, ate) =>
       supabase.from("atendimentos").select("*, clinicas(nome), laudistas(nome)")

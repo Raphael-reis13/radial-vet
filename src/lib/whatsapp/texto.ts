@@ -49,6 +49,139 @@ export function comandoLaudo(texto: string): ComandoLaudo | null {
   return { status: pendente ? "pendente" : "enviado", numeros };
 }
 
+const MESES_FALADOS = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const dois = (n: number) => String(n).padStart(2, "0");
+
+/** Soma (ou subtrai) dias a uma data AAAA-MM-DD. */
+function somarDias(iso: string, dias: number): string {
+  const [a, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, d + dias)).toISOString().slice(0, 10);
+}
+
+/** Formas de pagamento reconhecidas na fala (devolve o nome como fica no sistema). */
+export function formaFalada(n: string): string | null {
+  if (/\bpix\b/.test(n)) return "Pix";
+  if (/\bboleto\b/.test(n)) return "Boleto";
+  if (/\bcredito\b/.test(n)) return "Cartão de crédito";
+  if (/\bdebito\b/.test(n)) return "Cartão de débito";
+  if (/\b(dinheiro|especie)\b/.test(n)) return "Dinheiro";
+  if (/\b(transferencia|ted|doc)\b/.test(n)) return "Transferência";
+  return null;
+}
+
+/**
+ * Data falada ou escrita: hoje, ontem, anteontem, "10/12", "10/12/2026", "dia 10", "10 de dezembro".
+ * Devolve AAAA-MM-DD ou null. Dia sem mês vale para o mês atual (ou o anterior, se ainda não chegou).
+ */
+export function dataFalada(texto: string, hoje: string): string | null {
+  const t = texto.toLowerCase();
+  const n = normalizar(texto);
+  if (/\banteontem\b/.test(n)) return somarDias(hoje, -2);
+  if (/\bontem\b/.test(n)) return somarDias(hoje, -1);
+  if (/\bhoje\b/.test(n)) return hoje;
+
+  const anoHoje = Number(hoje.slice(0, 4));
+  const valida = (a: number, m: number, d: number) => {
+    const dt = new Date(Date.UTC(a, m - 1, d));
+    return dt.getUTCFullYear() === a && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? `${a}-${dois(m)}-${dois(d)}` : null;
+  };
+  const num = t.match(/\b(\d{1,2})\s*[\/.-]\s*(\d{1,2})(?:\s*[\/.-]\s*(\d{2,4}))?\b/);
+  if (num) {
+    let ano = num[3] ? Number(num[3]) : anoHoje;
+    if (ano < 100) ano += 2000;
+    const r = valida(ano, Number(num[2]), Number(num[1]));
+    // sem ano e no futuro: foi no ano passado
+    return r && !num[3] && r > hoje ? valida(ano - 1, Number(num[2]), Number(num[1])) : r;
+  }
+  const ext = n.match(new RegExp(`\\b(\\d{1,2})\\s+(?:de\\s+)?(${MESES_FALADOS.join("|")})(?:\\s+(?:de\\s+)?(\\d{4}))?\\b`));
+  if (ext) {
+    const m = MESES_FALADOS.indexOf(ext[2]) + 1;
+    const ano = ext[3] ? Number(ext[3]) : anoHoje;
+    const r = valida(ano, m, Number(ext[1]));
+    return r && !ext[3] && r > hoje ? valida(ano - 1, m, Number(ext[1])) : r;
+  }
+  const dia = n.match(/\bdia (\d{1,2})\b/);
+  if (dia) {
+    const [a, m] = hoje.split("-").map(Number);
+    const r = valida(a, m, Number(dia[1]));
+    if (r && r <= hoje) return r;
+    return m === 1 ? valida(a - 1, 12, Number(dia[1])) : valida(a, m - 1, Number(dia[1]));
+  }
+  return null;
+}
+
+/** Números de atendimento depois de "atendimento(s)", "número", "nº" ou "OS" ("15", "15 e 16", "15, 16 e 17"). */
+function numerosDoAtendimento(n: string): number[] {
+  const lista = n.match(/\b(?:atendimentos?|numeros?|n|os)\s+(\d+(?:\s+(?:e\s+)?\d+)*)/);
+  if (!lista) return [];
+  return [...new Set((lista[1].match(/\d+/g) ?? []).map(Number).filter((x) => Number.isSafeInteger(x) && x > 0))].slice(0, 20);
+}
+
+export type ComandoPagamento =
+  | { tipo: "pago"; numeros: number[]; forma: string | null; data: string | null; conta: string | null }
+  | { tipo: "aberto"; numeros: number[] };
+
+/**
+ * "Atendimento 15 pago em Pix na conta Nubank dia 10/12" (pago) ou "atendimento 15 em aberto" (volta a pendente).
+ * Para marcar como pago a forma de pagamento e a data são obrigatórias (quem chama pergunta o que faltar); a conta é opcional.
+ * `contas` são as contas já usadas, para reconhecer o nome certo. Devolve null quando não é esse comando.
+ */
+export function comandoPagamento(texto: string, hoje: string, contas: string[] = []): ComandoPagamento | null {
+  const n = normalizar(texto);
+  if (/\blaudos?\b/.test(n)) return null;
+  if (/\b(projecao|projecoes|chapa|chapas|tutor|ecg|raio|plantao|kg|anos|meses)\b/.test(n)) return null;
+  const numeros = numerosDoAtendimento(n);
+  if (numeros.length === 0) return null;
+
+  const aberto = /\b(em aberto|aberto|aberta|pendente|pendentes|nao pago|nao pagos|nao pagou|nao foi pago|desfazer pagamento|estornar|estorno)\b/.test(n);
+  const pago = /\b(pago|pagos|paga|pagas|pagou|paguei|pagaram|recebi|recebido|recebidos|quitado|quitados|quitei)\b/.test(n);
+  if (aberto && !/\b(pago|paga|pagou)\b.*\b(aberto|pendente)\b/.test(n)) return { tipo: "aberto", numeros };
+  if (!pago) return null;
+
+  // conta: uma já conhecida citada na fala, ou o que vem depois de "conta"
+  let conta: string | null = null;
+  for (const c of contas) {
+    if (normalizar(c) && n.includes(normalizar(c))) { conta = c; break; }
+  }
+  if (!conta) {
+    const m = n.match(/\bconta (?:do |da |de |no |na )?([a-z][a-z0-9]*(?: (?!dia\b|data\b|hoje\b|ontem\b|em\b|pix\b|boleto\b|no\b|na\b|e\b)[a-z][a-z0-9]*)?)/);
+    if (m) conta = m[1].split(" ").map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
+  }
+  return { tipo: "pago", numeros, forma: formaFalada(n), data: dataFalada(texto, hoje), conta };
+}
+
+export type ComandoResumoClinica = { achado: Achado; mes: string };
+
+/**
+ * "Resumo da clínica AmiPets", "fechamento da Vetcenter", "cobrança da clínica Petlar mês passado": pede o relatório
+ * (com PDF) de uma clínica no mês. Sem mês falado, vale o mês atual (até hoje). Devolve null se não for esse pedido.
+ */
+export function comandoResumoClinica(texto: string, clinicas: Opcao[], hoje: string): ComandoResumoClinica | null {
+  const n = normalizar(texto);
+  if (!/\b(resumo|fechamento|fechar|cobranca|relatorio|extrato|pdf|pendencias|pendente|pendentes)\b/.test(n)) return null;
+  if (/\b(projecao|projecoes|chapa|chapas|tutor|ecg|raio|plantao|kg|anos|laudo|laudos)\b/.test(n)) return null;
+
+  // mês pedido
+  let mes = hoje.slice(0, 7);
+  const [a, m] = hoje.split("-").map(Number);
+  if (/\bmes passado\b|\bultimo mes\b|\bmes anterior\b/.test(n)) mes = m === 1 ? `${a - 1}-12` : `${a}-${dois(m - 1)}`;
+  else {
+    const nomeMesFalado = MESES_FALADOS.findIndex((x) => new RegExp(`\\b${x}\\b`).test(n));
+    if (nomeMesFalado >= 0) mes = `${nomeMesFalado + 1 > m ? a - 1 : a}-${dois(nomeMesFalado + 1)}`;
+  }
+
+  // clínica: um nome cadastrado dentro da frase (o maior) ou o que vem depois de "clínica"
+  const dentro = clinicas
+    .filter((c) => normalizar(c.nome) && ` ${n} `.includes(` ${normalizar(c.nome)} `))
+    .sort((x, y) => normalizar(y.nome).length - normalizar(x.nome).length)[0];
+  if (dentro) return { achado: { tipo: "ok", id: dentro.id, nome: dentro.nome }, mes };
+
+  const depois = n.match(/\bclinica (?:da |do |de |a |o )?(.+)$/);
+  if (!depois) return null;
+  const fala = depois[1].replace(/\b(ate|do mes|no mes|mes|de janeiro|atual|hoje|agora|por favor|em pdf|pdf)\b.*$/, "").trim();
+  return { achado: acharPorNome(clinicas, fala || null), mes };
+}
+
 export type Opcao = { id: string; nome: string };
 export type Achado = { tipo: "ok"; id: string; nome: string } | { tipo: "nenhum" } | { tipo: "ambiguo"; nomes: string[] };
 

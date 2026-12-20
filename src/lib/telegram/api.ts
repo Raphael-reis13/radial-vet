@@ -46,6 +46,28 @@ export async function enviarTexto(chatId: number, texto: string, botoes?: Botao[
   }
 }
 
+/** Envia um arquivo (ex.: PDF) como documento do chat. Devolve false se não conseguiu. */
+export async function enviarDocumento(chatId: number, bytes: Uint8Array, nome: string, legenda?: string): Promise<boolean> {
+  if (simulando()) {
+    console.log(`[telegram simulado] documento para ${chatId}: ${nome} (${bytes.length} bytes)${legenda ? "\n" + legenda : ""}\n`);
+    return true;
+  }
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return false;
+  try {
+    const form = new FormData();
+    form.append("chat_id", String(chatId));
+    if (legenda) form.append("caption", legenda.slice(0, 1000));
+    form.append("document", new Blob([new Uint8Array(bytes)], { type: "application/pdf" }), nome);
+    const r = await fetch(`${raiz()}/sendDocument`, { method: "POST", body: form });
+    if (!r.ok) console.error("[telegram] envio do documento falhou:", r.status, (await r.text()).slice(0, 300));
+    return r.ok;
+  } catch (e) {
+    console.error("[telegram] sendDocument falhou:", e instanceof Error ? e.message : e);
+    return false;
+  }
+}
+
 /** Tira o "relógio" do botão apertado. */
 export async function responderBotao(idCallback: string): Promise<void> {
   if (simulando()) return;

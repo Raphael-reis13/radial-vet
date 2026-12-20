@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { conversar, textoAjuda, type Canal, type Entrada } from "@/lib/whatsapp/fluxo";
-import { baixarArquivo, enviarTexto, removerBotoes, responderBotao } from "./api";
+import { baixarArquivo, enviarDocumento, enviarTexto, removerBotoes, responderBotao } from "./api";
 import { extrairCodigo, limparComando } from "./puro.ts";
 
 /** Quantos Telegrams (celulares) podem lançar em nome do mesmo perfil. */
@@ -96,6 +96,7 @@ async function processar(u: Atualizacao): Promise<void> {
     chave: `tg:${chatId}`,
     usuarioId,
     enviar: (texto, botoes) => enviarTexto(chatId, texto, botoes),
+    enviarArquivo: (bytes, nome, legenda) => enviarDocumento(chatId, bytes, nome, legenda),
     baixarAudio: () => (idVoz ? baixarArquivo(idVoz.file_id, idVoz.mime_type) : Promise.resolve(null)),
   };
   await conversar(db, canal, entrada);
