@@ -98,6 +98,12 @@ export default async function Configuracoes() {
           <div><label className="rotulo">Telefone</label><input name="empresa_telefone" disabled={!admin} className="campo" defaultValue={config.empresa_telefone ?? ""} /></div>
           <div><label className="rotulo">E-mail</label><input name="empresa_email" disabled={!admin} className="campo" defaultValue={config.empresa_email ?? ""} /></div>
           <div className="sm:col-span-2"><label className="rotulo">Chave Pix (aparece no PDF de cobrança)</label><input name="chave_pix" disabled={!admin} className="campo" placeholder="CNPJ, e-mail, telefone ou chave aleatória" defaultValue={config.chave_pix ?? ""} /></div>
+          <div className="sm:col-span-2">
+            <label className="rotulo">Dados bancários para transferência (aparecem no PDF se você escolher &quot;Transferência bancária&quot;)</label>
+            <textarea name="dados_bancarios" rows={4} disabled={!admin} className="campo" maxLength={400}
+              placeholder={"Uma informação por linha. Ex.:\nBanco Inter (077)\nAgência 0001 · Conta corrente 12345-6\nRadial Vet LTDA · CNPJ 00.000.000/0001-00"}
+              defaultValue={config.dados_bancarios ?? ""} />
+          </div>
         </FormAcao>
         <p className="mt-3 text-xs text-slate-400">Mudanças na tabela valem para os próximos lançamentos; atendimentos já lançados mantêm o valor gravado.</p>
       </section>

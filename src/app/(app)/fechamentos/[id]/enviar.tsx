@@ -8,11 +8,16 @@ type Props = {
   clinica: string;
   mes: string; // "Dezembro de 2026"
   total: string; // "R$ 1.234,00"
+  /** "Total" ou "Total pendente" (quando parte já foi paga). */
+  totalRotulo: string;
   vencimento: string | null;
   telefone: string | null;
   email: string | null;
   empresa: string;
-  pix: string | null;
+  /** Linhas de "como pagar" já prontas (ex.: "Pix: 123"). Vazio se tudo pago ou nada escolhido. */
+  comoPagar: string[];
+  /** Formas escolhidas, para o PDF anexado sair igual ao que está na tela. */
+  pg: string;
   jaEnviado: boolean;
 };
 
@@ -29,13 +34,13 @@ export function EnviarFechamento(p: Props) {
   const nomeArquivo = `Radial Vet - ${p.clinica} - ${p.mes}.pdf`.replace(/[\\/:*?"<>|]/g, "");
   const texto =
     `Olá! Segue o fechamento de ${p.mes} da ${p.clinica} (${p.empresa}).\n` +
-    `Total: ${p.total}` +
+    `${p.totalRotulo}: ${p.total}` +
     (p.vencimento ? `\nVencimento: ${p.vencimento}` : "") +
-    (p.pix ? `\nPix: ${p.pix}` : "") +
+    (p.comoPagar.length ? `\nComo pagar:\n${p.comoPagar.join("\n")}` : "") +
     `\nSe notar qualquer divergência, é só me avisar. Obrigado!`;
 
   async function pegarPdf() {
-    const r = await fetch(`/fechamentos/${p.id}/pdf`);
+    const r = await fetch(`/fechamentos/${p.id}/pdf?pg=${encodeURIComponent(p.pg)}`);
     if (!r.ok) throw new Error("Falha ao gerar o PDF");
     return new File([await r.blob()], nomeArquivo, { type: "application/pdf" });
   }

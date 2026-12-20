@@ -101,6 +101,7 @@ export async function salvarConfiguracoes(_: EstadoCadastro, f: FormData): Promi
       empresa_telefone: t(f, "empresa_telefone"),
       empresa_email: t(f, "empresa_email"),
       chave_pix: t(f, "chave_pix"),
+      dados_bancarios: t(f, "dados_bancarios"),
       imposto_modo: t(f, "imposto_modo") === "fixo" ? "fixo" : "simples",
       simples_anexo: t(f, "simples_anexo") === "5" ? "5" : "3",
       pro_labore: n(f, "pro_labore") ?? 0,
@@ -108,7 +109,7 @@ export async function salvarConfiguracoes(_: EstadoCadastro, f: FormData): Promi
       atualizado_em: new Date().toISOString(),
     })
     .eq("id", 1);
-  if (error) return { erro: /column/i.test(error.message) ? "Rode a migração 008 no Supabase antes de salvar. " + error.message : error.message };
+  if (error) return { erro: /column/i.test(error.message) ? "Rode as migrações 008 e 015 no Supabase antes de salvar. " + error.message : error.message };
   revalidatePath("/", "layout");
   return { ok: "Configurações salvas." };
 }

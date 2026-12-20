@@ -3,15 +3,19 @@ import { SeletorMes } from "@/components/calendario";
 import { brl } from "@/lib/precos";
 import { dataBR, exigirUsuario, hojeISO } from "@/lib/dados";
 import { descricaoPagamento } from "@/lib/pagamento";
+import { lerFormas, paramFormas } from "@/lib/forma-cobranca";
+import { SeletorFormas } from "../seletor-formas";
 import { carregarPrevia, descricaoExame, mesValido, nomeMes, observacaoLinha, STATUS_FECHAMENTO } from "@/lib/fechamento";
 
-export default async function Cobranca({ searchParams }: { searchParams: Promise<{ clinica?: string; mes?: string }> }) {
-  const { clinica: clinicaId, mes: mesParam } = await searchParams;
+export default async function Cobranca({ searchParams }: { searchParams: Promise<{ clinica?: string; mes?: string; pg?: string }> }) {
+  const { clinica: clinicaId, mes: mesParam, pg } = await searchParams;
   const mes = mesValido(mesParam) ? mesParam : hojeISO().slice(0, 7);
   const { supabase } = await exigirUsuario();
   const { data: clinicas } = await supabase.from("clinicas").select("id, nome").eq("ativo", true).order("nome");
   const dados = clinicaId ? await carregarPrevia(clinicaId, mes) : null;
-  const query = `clinica=${clinicaId ?? ""}&mes=${mes}`;
+  const formas = dados ? lerFormas(pg, dados.config) : [];
+  const semDados = dados ? [...(dados.config.chave_pix?.trim() ? [] : (["pix"] as const)), ...(dados.config.dados_bancarios?.trim() ? [] : (["transferencia"] as const))] : [];
+  const query = `clinica=${clinicaId ?? ""}&mes=${mes}&pg=${paramFormas(formas)}`;
 
   return (
     <div className="space-y-4">
@@ -55,6 +59,8 @@ export default async function Cobranca({ searchParams }: { searchParams: Promise
               {dados.previa && dados.atendimentos.length > 0 && <Link href={`/fechamentos?mes=${mes}`} className="btn-secundario">Ir para o fechamento</Link>}
             </div>
           </div>
+
+          <div className="px-4"><SeletorFormas atuais={formas} semDados={semDados} /></div>
 
           {dados.atendimentos.length === 0 ? (
             <p className="p-4 pt-0 text-sm text-slate-500">Nenhum atendimento desta clínica em {nomeMes(mes)}.</p>

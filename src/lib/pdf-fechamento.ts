@@ -3,6 +3,7 @@ import { dataBR } from "./dados";
 import { descricaoExame, nomeMes, observacaoLinha, type FechamentoCompleto } from "./fechamento";
 import { carregarLogo } from "./marca";
 import { brl } from "./precos";
+import { blocosDeForma, lerFormas, type FormaCobranca } from "./forma-cobranca";
 
 const MARINHO = rgb(2 / 255, 22 / 255, 47 / 255);
 const TURQUESA = rgb(43 / 255, 184 / 255, 187 / 255);
@@ -37,7 +38,7 @@ export function cortar(texto: string, fonte: PDFFont, tam: number, largura: numb
 }
 
 /** Gera o PDF de cobrança de uma clínica em um mês, com a marca da Radial Vet. */
-export async function gerarPdfFechamento(d: FechamentoCompleto): Promise<Uint8Array> {
+export async function gerarPdfFechamento(d: FechamentoCompleto, opcoes: { formas?: FormaCobranca[] } = {}): Promise<Uint8Array> {
   const { fechamento: f, clinica, config, atendimentos, total, projecoes, pagamento } = d;
   const pdf = await PDFDocument.create();
   const normal = await pdf.embedFont(StandardFonts.Helvetica);
@@ -178,13 +179,39 @@ export async function gerarPdfFechamento(d: FechamentoCompleto): Promise<Uint8Ar
   texto(p, `( - ) JÁ PAGO (${pagamento.qtdPagos} de ${atendimentos.length})`, xc + 12, y - 23, 8, negrito, CINZA);
   direita(p, brl(pagamento.pago), W - M - 12, y - 23, 9, negrito, VERDE);
   p.drawRectangle({ x: xc, y: y - 66, width: 230, height: 34, color: MARINHO });
-  texto(p, pagamento.pendente > 0 ? "A COBRAR (PENDENTE)" : "TUDO PAGO", xc + 12, y - 52, 9, negrito, TURQUESA);
+  texto(p, pagamento.pendente > 0 ? "TOTAL (PENDENTE)" : "TUDO PAGO", xc + 12, y - 52, 9, negrito, TURQUESA);
   direita(p, brl(pagamento.pendente), W - M - 12, y - 54, 15, negrito, rgb(1, 1, 1));
   y -= 88;
 
+  // ---- Como pagar: só quando ainda há valor pendente e alguma forma foi escolhida ----
+  const blocos = pagamento.pendente > 0 ? blocosDeForma(opcoes.formas ?? lerFormas(undefined, config), config) : [];
+  if (blocos.length > 0) {
+    const contato = config.empresa_email || config.empresa_telefone;
+    const altura = 40 + blocos.reduce((s, b) => s + 16 + b.linhas.length * 15 + 8, 0) + (contato ? 16 : 0);
+    if (y - altura < BASE) ({ p, y } = novaPagina(false));
+    p.drawRectangle({ x: M, y: y - altura, width: W - 2 * M, height: altura, color: FUNDO });
+    p.drawRectangle({ x: M, y: y - altura, width: 4, height: altura, color: TURQUESA });
+    texto(p, "COMO PAGAR", M + 18, y - 18, 11, negrito, MARINHO);
+    const resumoPagar = `Valor: ${brl(pagamento.pendente)}${f.data_vencimento ? ` · Vencimento: ${dataBR(f.data_vencimento)}` : ""}`;
+    direita(p, resumoPagar, W - M - 14, y - 18, 10, negrito, MARINHO);
+    let yy = y - 40;
+    for (const b of blocos) {
+      texto(p, b.titulo.toUpperCase(), M + 18, yy, 8, negrito, TURQUESA);
+      yy -= 16;
+      for (const linha of b.linhas) {
+        // a chave Pix é o dado que a pessoa copia: maior e em negrito
+        if (b.forma === "pix") texto(p, cortar(linha, negrito, 13, W - 2 * M - 40), M + 18, yy, 13, negrito, MARINHO);
+        else texto(p, cortar(linha, normal, 10, W - 2 * M - 40), M + 18, yy, 10, normal, TEXTO);
+        yy -= 15;
+      }
+      yy -= 8;
+    }
+    if (contato) texto(p, cortar(`Depois de pagar, envie o comprovante para ${contato}.`, normal, 8, W - 2 * M - 40), M + 18, yy + 2, 8, normal, CINZA);
+    y -= altura + 14;
+  }
+
   const notas: string[] = [];
-  if (config.chave_pix && pagamento.pendente > 0) notas.push(`Pagamento via Pix. Chave: ${config.chave_pix}`);
-  if (f.data_vencimento && pagamento.pendente > 0) notas.push(`Pagamento até ${dataBR(f.data_vencimento)}.`);
+  if (f.data_vencimento && pagamento.pendente > 0 && blocos.length === 0) notas.push(`Pagamento até ${dataBR(f.data_vencimento)}.`);
   if (f.observacoes) notas.push(f.observacoes);
   for (const n of notas) {
     texto(p, cortar(n, normal, 9, W - 2 * M), M, y, 9, normal, CINZA);

@@ -12,12 +12,18 @@ import { BotaoExcluir } from "@/components/botao-excluir";
 import { LinhaClicavel } from "@/components/linha-clicavel";
 import { incluirNovos, reabrirFechamento, salvarFechamento } from "../acoes";
 import { EnviarFechamento } from "./enviar";
+import { SeletorFormas } from "../seletor-formas";
+import { lerFormas, paramFormas, textoFormas } from "@/lib/forma-cobranca";
 
-export default async function DetalheFechamento({ params }: { params: Promise<{ id: string }> }) {
+export default async function DetalheFechamento({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pg?: string }> }) {
   const { id } = await params;
+  const { pg } = await searchParams;
   const d = await carregarFechamento(id);
   if (!d) notFound();
   const { fechamento: f, clinica, config, atendimentos, total, projecoes, naoIncluidos, pagamento } = d;
+  const formas = lerFormas(pg, config);
+  const consultaPg = `?pg=${paramFormas(formas)}`;
+  const semDados = [...(config.chave_pix?.trim() ? [] : (["pix"] as const)), ...(config.dados_bancarios?.trim() ? [] : (["transferencia"] as const))];
   const { supabase } = await exigirUsuario();
   const contas = await contasUsadas(supabase);
   const hoje = hojeISO();
@@ -37,8 +43,8 @@ export default async function DetalheFechamento({ params }: { params: Promise<{ 
         <div className="flex flex-wrap items-center gap-2">
           <span className={`selo ${COR_FECHAMENTO[f.status]}`}>{STATUS_FECHAMENTO[f.status]}</span>
           {vencido && <span className="selo bg-red-100 text-red-700">Vencido</span>}
-          <a href={`/fechamentos/${f.id}/pdf`} target="_blank" className="btn-primario">⬇ PDF</a>
-          <a href={`/fechamentos/${f.id}/excel`} className="btn-secundario">⬇ Excel</a>
+          <a href={`/fechamentos/${f.id}/pdf${consultaPg}`} target="_blank" className="btn-primario">⬇ PDF</a>
+          <a href={`/fechamentos/${f.id}/excel${consultaPg}`} className="btn-secundario">⬇ Excel</a>
         </div>
       </div>
 
@@ -67,11 +73,14 @@ export default async function DetalheFechamento({ params }: { params: Promise<{ 
         </p>
       )}
 
+      <div className="card"><SeletorFormas atuais={formas} semDados={semDados} /></div>
+
       <EnviarFechamento
-        id={f.id} clinica={clinica.nome} mes={nomeMes(f.mes)} total={brl(total)}
+        id={f.id} clinica={clinica.nome} mes={nomeMes(f.mes)} total={brl(pagamento.pendente > 0 && pagamento.pago > 0 ? pagamento.pendente : total)}
+        totalRotulo={pagamento.pendente > 0 && pagamento.pago > 0 ? "Total pendente" : "Total"}
         vencimento={f.data_vencimento ? dataBR(f.data_vencimento) : null}
-        telefone={clinica.telefone} email={clinica.email} empresa={config.empresa_nome} pix={config.chave_pix}
-        jaEnviado={f.status !== "rascunho"}
+        telefone={clinica.telefone} email={clinica.email} empresa={config.empresa_nome} comoPagar={pagamento.pendente > 0 ? textoFormas(formas, config) : []}
+        pg={paramFormas(formas)} jaEnviado={f.status !== "rascunho"}
       />
 
       <section className="card">

@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { dataBR, STATUS_COBRANCA } from "./dados";
 import { descricaoPagamento, situacaoPagamento } from "./pagamento";
+import { lerFormas, textoFormas, type FormaCobranca } from "./forma-cobranca";
 import { carregarLogo } from "./marca";
 import { descricaoExame, nomeMes, observacaoLinha, STATUS_FECHAMENTO, type Fechamento, type FechamentoCompleto, type LinhaAtendimento } from "./fechamento";
 
@@ -103,7 +104,7 @@ async function paraBuffer(wb: ExcelJS.Workbook) {
 }
 
 /** Excel de cobrança de uma clínica em um mês (mesmos dados do PDF, com a marca). */
-export async function gerarExcelFechamento(d: FechamentoCompleto): Promise<Uint8Array> {
+export async function gerarExcelFechamento(d: FechamentoCompleto, opcoes: { formas?: FormaCobranca[] } = {}): Promise<Uint8Array> {
   const { fechamento: f, clinica, config, atendimentos, total, pagamento } = d;
   const { wb, logo } = await novoLivro();
   const COLS = 13;
@@ -120,7 +121,7 @@ export async function gerarExcelFechamento(d: FechamentoCompleto): Promise<Uint8
     ["Vencimento", f.data_vencimento ? dataBR(f.data_vencimento) : "—"],
     ["Nota fiscal", f.numero_nf ? "Nº " + f.numero_nf : "—"],
     ["Emitido por", [config.empresa_nome, config.empresa_cnpj && "CNPJ " + config.empresa_cnpj].filter(Boolean).join(" · ")],
-    ["Pix", config.chave_pix ?? "—"],
+    ["Como pagar", textoFormas(opcoes.formas ?? lerFormas(undefined, config), config).join("  |  ") || "—"],
   ];
   info.forEach(([rotulo, valor], i) => {
     const r = 7 + i;
@@ -167,7 +168,7 @@ export async function gerarExcelFechamento(d: FechamentoCompleto): Promise<Uint8
   ws.getCell(rt + 1, 13).value = { formula: atendimentos.length ? 'SUMIF(L14:L' + ultima + ',"Pago*",M14:M' + ultima + ")" : "0", result: pagamento.pago };
   ws.getCell(rt + 1, 13).numFmt = FORMATO_REAL;
   ws.getCell(rt + 1, 13).font = { bold: true, color: { argb: "FF0B7F54" } };
-  ws.getCell(rt + 2, 12).value = "A COBRAR (PENDENTE)";
+  ws.getCell(rt + 2, 12).value = "TOTAL (PENDENTE)";
   ws.getCell(rt + 2, 12).alignment = { horizontal: "right" };
   ws.getCell(rt + 2, 13).value = { formula: `M${rt}-M${rt + 1}`, result: pagamento.pendente };
   ws.getCell(rt + 2, 13).numFmt = FORMATO_REAL;

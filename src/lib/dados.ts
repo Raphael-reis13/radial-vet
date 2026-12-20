@@ -17,6 +17,8 @@ export type Config = TabelaParcial & {
   faturamento_mensal_anterior?: number;
   dia_vencimento: number;
   chave_pix: string | null;
+  /** Dados para transferência bancária (texto livre, uma informação por linha). Vem da migração 015. */
+  dados_bancarios?: string | null;
 };
 
 export type Clinica = TabelaParcial & {
