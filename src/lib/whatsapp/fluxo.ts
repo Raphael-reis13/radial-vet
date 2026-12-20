@@ -5,7 +5,7 @@ import { buscarTudo } from "@/lib/paginacao";
 import { hojeISO, intervaloMes } from "@/lib/dados";
 import { calcularValor, tabelaDaClinica } from "@/lib/precos";
 import { mesmoNumero } from "./numero.ts";
-import { acharPorNome, comandoSimples } from "./texto.ts";
+import { acharPorNome, comandoLaudo, comandoSimples } from "./texto.ts";
 import { camposFaltando, moeda, rascunhoVazio, textoConfirmacao, textoEditar, type Rascunho } from "./rascunho.ts";
 import { extrairAtendimento, type Extracao } from "./extracao.ts";
 import { baixarMidia, enviarTexto } from "./meta.ts";
@@ -48,6 +48,8 @@ export function textoAjuda(origem: Canal["origem"]): string {
     "*Radial Vet* — como lançar um atendimento:",
     "Mande texto ou áudio, por exemplo:",
     EXEMPLO,
+    "",
+    "*Laudo enviado:* mande (texto ou áudio) _enviei o laudo do atendimento 15_. Vários de uma vez: _enviei os laudos dos atendimentos 15, 16 e 17_. Para voltar: _laudo do atendimento 15 pendente_. O número (Nº) aparece na lista de atendimentos e na mensagem de lançamento.",
     "",
     "Campos obrigatórios: clínica, animal, espécie, raça, idade, laudista e, no raio-x, projeções e região. Se faltar algo, eu peço.",
     "Eu respondo com o resumo e o valor. Responda *SIM* para lançar, *NÃO* para cancelar, ou mande a correção (ou toque em *Editar*).",
@@ -166,6 +168,13 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
     return void (await enviar(r.texto, r.id ? [[{ texto: "↩️ Desfazer", dado: `desfazer:${r.id}` }]] : undefined));
   }
 
+  // "Enviei o laudo do atendimento 15": muda o laudo para enviado (ou pendente) sem passar pela IA
+  const laudo = comandoLaudo(texto);
+  if (laudo) {
+    const r = await marcarLaudos(db, laudo.numeros, laudo.status);
+    return void (await enviar(r.texto, r.voltar));
+  }
+
   // Mensagem livre: a IA extrai os campos
   const ext = await extrairAtendimento({
     texto, hoje,
@@ -200,6 +209,42 @@ function botoesDoRascunho(r: Rascunho): Botao[][] {
   if (completo) linha.push({ texto: "✅ Lançar", dado: "sim" });
   linha.push({ texto: "✏️ Editar", dado: "editar" }, { texto: "❌ Cancelar", dado: "nao" });
   return [linha];
+}
+
+/** Muda o status do laudo de atendimentos pelo número ("enviei o laudo do atendimento 15"). */
+async function marcarLaudos(db: SupabaseClient, numeros: number[], status: "enviado" | "pendente"): Promise<{ texto: string; voltar?: Botao[][] }> {
+  const { data, error } = await db.from("atendimentos")
+    .select("id, numero, animal_nome, laudo_status, clinicas(nome)").in("numero", numeros);
+  if (error) {
+    console.error("[laudo] erro:", error.message);
+    return { texto: "Não consegui consultar os atendimentos agora. Tente de novo ou use o sistema." };
+  }
+  const achados = (data ?? []) as unknown as { id: string; numero: number; animal_nome: string; laudo_status: string; clinicas: { nome: string } | null }[];
+  const descricao = (a: { numero: number; animal_nome: string; clinicas: { nome: string } | null }) => `Nº ${a.numero} · ${a.animal_nome} · ${a.clinicas?.nome ?? "—"}`;
+
+  const mudar = achados.filter((a) => a.laudo_status !== status);
+  const jaEstavam = achados.filter((a) => a.laudo_status === status);
+  const naoAchei = numeros.filter((n) => !achados.some((a) => a.numero === n));
+
+  if (mudar.length > 0) {
+    const { error: erroUp } = await db.from("atendimentos")
+      .update({ laudo_status: status, laudo_data: status === "enviado" ? hojeISO() : null })
+      .in("id", mudar.map((a) => a.id));
+    if (erroUp) {
+      console.error("[laudo] erro ao atualizar:", erroUp.message);
+      return { texto: "Não consegui atualizar o laudo agora. Tente de novo ou use o sistema." };
+    }
+  }
+
+  const linhas: string[] = [];
+  if (mudar.length) linhas.push(status === "enviado" ? "📨 *Laudo marcado como enviado:*" : "↩️ *Laudo voltou para pendente:*", ...mudar.map((a) => `• ${descricao(a)}`));
+  if (jaEstavam.length) linhas.push(`Já estava como ${status}: ${jaEstavam.map((a) => `Nº ${a.numero}`).join(", ")}.`);
+  if (naoAchei.length) linhas.push(`⚠️ Não encontrei o atendimento ${naoAchei.map((n) => `Nº ${n}`).join(", ")}. Confira o número na lista de atendimentos.`);
+
+  const voltar: Botao[][] | undefined = mudar.length === 1
+    ? [[{ texto: status === "enviado" ? "↩️ Voltar para pendente" : "📨 Marcar como enviado", dado: `laudo do atendimento ${mudar[0].numero} ${status === "enviado" ? "pendente" : "enviado"}` }]]
+    : undefined;
+  return { texto: linhas.join("\n"), voltar };
 }
 
 /** Junta o que a IA achou nesta mensagem ao rascunho (só sobrescreve o que veio preenchido). */

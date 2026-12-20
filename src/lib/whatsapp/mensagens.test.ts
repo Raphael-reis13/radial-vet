@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { chaveNumero, mesmoNumero } from "./numero.ts";
 import { assinaturaValida } from "./assinatura.ts";
-import { acharPorNome, comandoSimples, normalizar } from "./texto.ts";
+import { acharPorNome, comandoLaudo, comandoSimples, normalizar } from "./texto.ts";
 import { camposFaltando, rascunhoVazio, textoConfirmacao } from "./rascunho.ts";
 
 test("número: com e sem o nono dígito são o mesmo (caso real da Meta)", () => {
@@ -32,6 +32,25 @@ test("comandos simples", () => {
   assert.equal(comandoSimples("resumo mês"), "resumo_mes");
   assert.equal(comandoSimples("Vetcenter, Thor, 3 projeções"), null);
   assert.equal(normalizar("  Marina!! "), "marina");
+});
+
+test("comando de laudo enviado, por texto ou áudio transcrito", () => {
+  assert.deepEqual(comandoLaudo("Enviei o laudo do atendimento 15"), { status: "enviado", numeros: [15] });
+  assert.deepEqual(comandoLaudo("Enviei o laudo do atendimento 15."), { status: "enviado", numeros: [15] });
+  assert.deepEqual(comandoLaudo("Mandei os laudos dos atendimentos 15, 16 e 17"), { status: "enviado", numeros: [15, 16, 17] });
+  assert.deepEqual(comandoLaudo("laudo do atendimento número 8 enviado"), { status: "enviado", numeros: [8] });
+  assert.deepEqual(comandoLaudo("laudo enviado 22"), { status: "enviado", numeros: [22] });
+  assert.deepEqual(comandoLaudo("Laudo do atendimento 15 pendente"), { status: "pendente", numeros: [15] });
+  // número que vem antes de outros números na frase: vale o que segue "atendimento"
+  assert.deepEqual(comandoLaudo("Enviei o laudo do atendimento 15 às 14 horas"), { status: "enviado", numeros: [15] });
+});
+
+test("comando de laudo não confunde com lançamento de atendimento", () => {
+  assert.equal(comandoLaudo("Vetcenter, Thor, 3 projeções, tórax, laudo Marina"), null);
+  assert.equal(comandoLaudo("Vetcenter, Mel, gata, ECG, laudo enviado"), null);
+  assert.equal(comandoLaudo("enviei o laudo"), null); // sem número
+  assert.equal(comandoLaudo("atendimento 15"), null); // sem a palavra laudo
+  assert.equal(comandoLaudo("laudo do atendimento 15"), null); // sem verbo de envio
 });
 
 test("achar cadastro pelo nome falado", () => {

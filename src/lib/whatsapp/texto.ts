@@ -24,6 +24,31 @@ export function comandoSimples(texto: string): Comando {
   return null;
 }
 
+export type ComandoLaudo = { status: "enviado" | "pendente"; numeros: number[] };
+
+/**
+ * "Enviei o laudo do atendimento 15" / "laudos dos atendimentos 15 e 16 enviados" / "laudo do atendimento 15 pendente".
+ * Precisa ter a palavra "laudo", um verbo de envio (ou "pendente") e o número do atendimento. Mensagem que parece
+ * um novo atendimento (projeções, tutor, clínica...) nunca é tratada como comando de laudo.
+ * Devolve null quando não é esse comando (aí a mensagem segue para a IA).
+ */
+export function comandoLaudo(texto: string): ComandoLaudo | null {
+  const n = normalizar(texto);
+  if (!/\blaudos?\b/.test(n)) return null;
+  if (/\b(projecao|projecoes|chapa|chapas|tutor|clinica|ecg|raio|plantao|kg|anos|meses)\b/.test(n)) return null;
+
+  const pendente = /\b(pendente|pendentes|voltar|volta|nao enviei|ainda nao)\b/.test(n);
+  const enviado = /\b(enviei|enviado|enviada|enviados|enviadas|mandei|entreguei|mandado|mandada)\b/.test(n);
+  if (!pendente && !enviado) return null;
+
+  // números depois de "atendimento", "número", "nº" ou "OS"; sem essa palavra, todos os números da frase
+  const lista = n.match(/\b(?:atendimentos?|numeros?|n|os)\s+(\d+(?:\s+(?:e\s+)?\d+)*)/);
+  const bruto = lista ? lista[1] : (n.match(/\b\d+\b/g) ?? []).join(" ");
+  const numeros = [...new Set((bruto.match(/\d+/g) ?? []).map(Number).filter((x) => Number.isSafeInteger(x) && x > 0))];
+  if (numeros.length === 0 || numeros.length > 20) return null;
+  return { status: pendente ? "pendente" : "enviado", numeros };
+}
+
 export type Opcao = { id: string; nome: string };
 export type Achado = { tipo: "ok"; id: string; nome: string } | { tipo: "nenhum" } | { tipo: "ambiguo"; nomes: string[] };
 

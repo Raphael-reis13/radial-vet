@@ -18,7 +18,7 @@ async function transcreverGemini(bytes: ArrayBuffer, mime: string, dicas: string
   const nomes = dicas.length ? ` Nomes que podem aparecer: ${dicas.slice(0, 60).join(", ")}.` : "";
   const texto = await gerarComGemini({
     partes: [
-      { text: `Transcreva fielmente este áudio em português do Brasil. É um atendimento veterinário de raio-x.${nomes} Responda apenas com a transcrição, sem comentários. Se não houver fala, responda vazio.` },
+      { text: `Transcreva fielmente este áudio em português do Brasil. É um atendimento veterinário de raio-x.${nomes} Escreva os números em algarismos (ex.: "15", não "quinze"). Responda apenas com a transcrição, sem comentários. Se não houver fala, responda vazio.` },
       { inlineData: { mimeType: mime.split(";")[0] || "audio/ogg", data: Buffer.from(bytes).toString("base64") } },
     ],
   });
