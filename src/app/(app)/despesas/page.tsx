@@ -198,13 +198,14 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
           <div className="overflow-x-auto">
             <table className="tabela">
               <thead>
-                <tr><th className="w-20">Data</th><th>Descrição</th><th>Categoria</th><th>Situação</th><th>Valor</th><th /></tr>
+                <tr><th className="w-14">Nº</th><th className="w-20">Data</th><th>Descrição</th><th>Categoria</th><th>Situação</th><th>Valor</th><th /></tr>
               </thead>
               <tbody>
                 {visiveis.map((d) => {
                   const par = parcela.get(d.id);
                   return (
                     <tr key={d.id} className="align-middle hover:bg-slate-50">
+                      <td className="whitespace-nowrap text-xs text-slate-400">{d.numero ?? ""}</td>
                       <td className="whitespace-nowrap font-medium text-slate-600">{dataBR(d.data).slice(0, 5)}</td>
                       <td>
                         <span className="font-semibold text-marinho">{d.descricao}</span>

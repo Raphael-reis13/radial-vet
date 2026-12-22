@@ -15,8 +15,8 @@ import { calcularValor, tabelaDaClinica } from "@/lib/precos";
 import { comparar, percentual, separarRecebido } from "@/lib/resumo";
 import { mesmoNumero } from "./numero.ts";
 import {
-  acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoResumoDespesas,
-  comandoSimples, confirmaCriarCategoria, detalhesPagamento, type ComandoPagamento,
+  acharPorNome, comandoLaudo, comandoPagamento, comandoPagarDespesa, comandoResumoClinica,
+  comandoResumoDespesas, comandoSimples, comandoUltimos, confirmaCriarCategoria, detalhesPagamento, type ComandoPagamento,
 } from "./texto.ts";
 import { camposFaltando, moeda, rascunhoVazio, textoConfirmacao, textoEditar, type Rascunho } from "./rascunho.ts";
 import {
@@ -71,6 +71,9 @@ export function textoAjuda(origem: Canal["origem"]): string {
     "*Despesas (texto ou áudio):* mande os dados da despesa, por exemplo:",
     EXEMPLO_DESPESA,
     "Obrigatórios: *descrição*, *valor* e *categoria* (a data assume hoje se não falar; a situação padrão é *A pagar*, ou diga _já paga_). Se a categoria ainda não existir, eu mostro as cadastradas e deixo você escolher ou criar a nova antes de lançar. Também dá para repetir pelos próximos meses e *Editar* antes de confirmar.",
+    "Para marcar como paga depois: _marcar como paga a despesa 5_ (ou _despesas 5 e 6 pagas_ / _despesa 5 a pagar_).",
+    "",
+    "*Últimos lançamentos:* _últimos 10 atendimentos_ · _últimas 10 despesas_ (até 30; em despesas mostra só até a data de hoje).",
     "",
     "*Laudo enviado:* mande (texto ou áudio) _enviei o laudo do atendimento 15_. Vários de uma vez: _enviei os laudos dos atendimentos 15, 16 e 17_. Para voltar: _laudo do atendimento 15 pendente_. O número (Nº) aparece na lista de atendimentos e na mensagem de lançamento.",
     "",
@@ -204,7 +207,7 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
   const pendente = await lerPagamentoPendente(db, chave + SUFIXO_PAGAMENTO);
   if (pendente && cmd !== "nao" && cmd !== "ajuda" && cmd !== "desfazer" && cmd !== "resumo_despesas"
     && !comandoPagamento(texto, hoje) && !comandoLaudo(texto) && !comandoResumoClinica(texto, listaClinicas, hoje)
-    && !comandoResumoDespesas(texto, hoje)) {
+    && !comandoResumoDespesas(texto, hoje) && !comandoUltimos(texto) && !comandoPagarDespesa(texto)) {
     const d = detalhesPagamento(texto, hoje, await contasUsadas(db));
     if (d.forma || d.data || d.conta) {
       const r = await mudarPagamento(db, {
@@ -286,6 +289,22 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
   // "Despesas mês passado", "despesas de outubro", "resumo de despesas"
   const pedidoDesp = comandoResumoDespesas(texto, hoje);
   if (pedidoDesp) return void (await enviar(await resumoDespesas(db, pedidoDesp.mes)));
+
+  // "Últimos 10 atendimentos", "últimas 15 despesas"
+  const ultimos = comandoUltimos(texto);
+  if (ultimos) {
+    const resp = ultimos.alvo === "atendimentos"
+      ? await ultimosAtendimentos(db, ultimos.quantidade, ultimos.limitado)
+      : await ultimasDespesas(db, hoje, ultimos.quantidade, ultimos.limitado);
+    return void (await enviar(resp));
+  }
+
+  // "Marcar como paga a despesa 5", "despesas 5 e 6 pagas", "despesa 5 a pagar"
+  const pgDesp = comandoPagarDespesa(texto);
+  if (pgDesp) {
+    const r = await marcarDespesasPagas(db, pgDesp.numeros, pgDesp.pago);
+    return void (await enviar(r.texto, r.voltar));
+  }
 
   // Mensagem livre: a IA extrai os campos (atendimento ou despesa)
   const faltandoAtual = rascunhoDesp
@@ -701,14 +720,16 @@ async function lancarDespesa(db: SupabaseClient, r: RascunhoDespesa, canal: Cana
     criado_por: canal.usuarioId,
   }));
 
-  const { data, error } = await db.from("despesas").insert(linhas).select("id");
+  const { data, error } = await db.from("despesas").insert(linhas).select("*");
   if (error) {
     console.error(`[${canal.origem}] erro ao lançar despesa:`, error.message);
     return { texto: "Não consegui salvar a despesa agora. Tente de novo ou lance pelo sistema." };
   }
   await db.from("whatsapp_rascunhos").delete().eq("numero", canal.chave);
 
-  const primeiroId = (data as { id: string }[] | null)?.[0]?.id;
+  const salvas = (data as { id: string; numero?: number | null }[] | null) ?? [];
+  const primeiroId = salvas[0]?.id;
+  const primeiroNum = salvas[0]?.numero;
   const desfazerDado = serie_id ? `desf_s:${serie_id}` : primeiroId ? `desf_d:${primeiroId}` : undefined;
   if (primeiroId) {
     await db.from("whatsapp_rascunhos").upsert({
@@ -719,10 +740,11 @@ async function lancarDespesa(db: SupabaseClient, r: RascunhoDespesa, canal: Cana
     });
   }
 
+  const sufixoNum = primeiroNum ? ` Nº ${primeiroNum}` : "";
   const sufixoRep = repetir > 0 ? ` (${repetir + 1}x mensais)` : "";
   const sufixoSit = r.pago ? (repetir > 0 ? " · 1ª paga" : " · paga") : " · a pagar";
   return {
-    texto: `✅ Despesa lançada: ${r.descricao} · ${r.categoria} · ${moeda(r.valor)}${sufixoRep}${sufixoSit}.\nPode mandar a próxima.`,
+    texto: `✅ Despesa lançada${sufixoNum}: ${r.descricao} · ${r.categoria} · ${moeda(r.valor)}${sufixoRep}${sufixoSit}.\nPode mandar a próxima.`,
     desfazerDado,
   };
 }
@@ -875,4 +897,137 @@ async function resumoDespesas(db: SupabaseClient, mes: string): Promise<string> 
   }
   linhas.push("", "*Por categoria:*", ...cats.map(([cat, v]) => `• ${iconeCategoria(cat)} ${cat}: ${moeda(v)} (${percentual(v, total)})`));
   return linhas.join("\n");
+}
+
+const COBRANCA_CURTA: Record<string, string> = {
+  aberto: "🟡 Em aberto",
+  fechado: "🔵 Fechado",
+  nf_emitida: "🟣 NF emitida",
+  pago: "💰 Pago",
+};
+
+const dataCurta = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+
+/** Lista os X últimos atendimentos (compacto para ler bem no celular, com status de laudo e cobrança). */
+async function ultimosAtendimentos(db: SupabaseClient, qtd: number, limitado: boolean): Promise<string> {
+  type Item = {
+    numero?: number | null;
+    data: string;
+    animal_nome: string;
+    valor: number;
+    laudo_status: string;
+    status_cobranca: string;
+    clinicas: { nome: string } | null;
+  };
+  const { data, error } = await db
+    .from("atendimentos")
+    .select("numero, data, animal_nome, valor, laudo_status, status_cobranca, clinicas(nome)")
+    .order("data", { ascending: false })
+    .order("hora", { ascending: false, nullsFirst: false })
+    .order("criado_em", { ascending: false })
+    .limit(qtd);
+  if (error) {
+    console.error("[ultimos atendimentos] erro:", error.message);
+    return "Não consegui buscar os últimos atendimentos agora. Tente de novo em instantes.";
+  }
+  const lista = (data ?? []) as unknown as Item[];
+  if (lista.length === 0) return "📋 Nenhum atendimento lançado ainda.";
+
+  const cab = `📋 *Últimos ${lista.length} atendimento${lista.length === 1 ? "" : "s"}*${limitado ? " (máx. 30)" : ""}:`;
+  const blocos = lista.map((a) => {
+    const num = a.numero ? `*Nº ${a.numero}* · ` : "";
+    const laudo = a.laudo_status === "enviado" ? "✅ Enviado" : "⏳ Pendente";
+    const cobr = COBRANCA_CURTA[a.status_cobranca] ?? a.status_cobranca;
+    return `${num}${dataCurta(a.data)} · *${a.animal_nome}* (${a.clinicas?.nome ?? "—"})\n${moeda(Number(a.valor))} · Laudo: ${laudo} · ${cobr}`;
+  });
+  return [
+    cab,
+    "",
+    ...blocos.flatMap((b, i) => (i === 0 ? [b] : ["", b])),
+    "",
+    '_Dica: "enviei o laudo do atendimento 15" ou "atendimento 15 pago em Pix hoje"._',
+  ].join("\n");
+}
+
+/** Lista as X últimas despesas até a data de hoje (ignora parcelas futuras; sem categoria para ficar limpo). */
+async function ultimasDespesas(db: SupabaseClient, hoje: string, qtd: number, limitado: boolean): Promise<string> {
+  type Item = { numero?: number | null; data: string; descricao: string; valor: number; pago: boolean };
+  const { data, error } = await db
+    .from("despesas")
+    .select("*")
+    .lte("data", hoje)
+    .order("data", { ascending: false })
+    .order("criado_em", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(qtd);
+  if (error) {
+    console.error("[ultimas despesas] erro:", error.message);
+    return "Não consegui buscar as últimas despesas agora. Tente de novo em instantes.";
+  }
+  const lista = (data ?? []) as unknown as Item[];
+  if (lista.length === 0) return "💸 Nenhuma despesa lançada até hoje.";
+
+  const temNumero = lista.some((d) => d.numero != null);
+  const cab = `💸 *Últimas ${lista.length} despesa${lista.length === 1 ? "" : "s"}* (até hoje${limitado ? " · máx. 30" : ""}):`;
+  const blocos = lista.map((d) => {
+    const num = d.numero != null ? `*Nº ${d.numero}* · ` : "";
+    const sit = d.pago ? "✅ Paga" : "⏳ A pagar";
+    return `${num}${dataCurta(d.data)} · ${d.descricao}\n${moeda(Number(d.valor))} · ${sit}`;
+  });
+  const dica = temNumero
+    ? '_Dica: para pagar, mande "despesa 5 paga" ou "marcar como paga a despesa 5"._'
+    : "_Para marcar despesas como pagas pelo número, rode a migração 018_despesas_numero.sql no Supabase._";
+  return [cab, "", ...blocos.flatMap((b, i) => (i === 0 ? [b] : ["", b])), "", dica].join("\n");
+}
+
+/** Marca despesas como pagas (ou volta para a pagar) pelo número sequencial (migração 018). */
+async function marcarDespesasPagas(db: SupabaseClient, numeros: number[], pago: boolean): Promise<{ texto: string; voltar?: Botao[][] }> {
+  const { data, error } = await db
+    .from("despesas")
+    .select("id, numero, data, descricao, valor, pago")
+    .in("numero", numeros);
+  if (error) {
+    if (/numero/i.test(error.message)) {
+      return { texto: "Para marcar despesas pelo número no Telegram, rode a migração `018_despesas_numero.sql` no SQL Editor do Supabase." };
+    }
+    console.error("[pagar despesa] erro:", error.message);
+    return { texto: "Não consegui consultar as despesas agora. Tente de novo ou use o sistema." };
+  }
+  type Item = { id: string; numero: number; data: string; descricao: string; valor: number; pago: boolean };
+  const achadas = (data ?? []) as unknown as Item[];
+  const desc = (d: Item) => `• Nº ${d.numero} · ${dataCurta(d.data)} · ${d.descricao} · ${moeda(Number(d.valor))}`;
+
+  const mudar = achadas.filter((d) => Boolean(d.pago) !== pago);
+  const jaEstavam = achadas.filter((d) => Boolean(d.pago) === pago);
+  const naoAchei = numeros.filter((n) => !achadas.some((d) => d.numero === n));
+
+  if (mudar.length > 0) {
+    const { error: erroUp } = await db.from("despesas").update({ pago }).in("id", mudar.map((d) => d.id));
+    if (erroUp) {
+      console.error("[pagar despesa] erro ao atualizar:", erroUp.message);
+      return { texto: "Não consegui atualizar a despesa agora. Tente de novo ou use o sistema." };
+    }
+  }
+
+  const linhas: string[] = [];
+  if (mudar.length) {
+    linhas.push(
+      pago
+        ? `✅ *Despesa${mudar.length === 1 ? "" : "s"} marcada${mudar.length === 1 ? "" : "s"} como paga${mudar.length === 1 ? "" : "s"}:*`
+        : `↩️ *Despesa${mudar.length === 1 ? "" : "s"} voltou para a pagar:*`,
+      ...mudar.map(desc),
+    );
+    if (mudar.length > 1) linhas.push(`Total: ${moeda(mudar.reduce((s, d) => s + Number(d.valor), 0))}`);
+  }
+  if (jaEstavam.length) {
+    linhas.push(`Já estava como ${pago ? "paga" : "a pagar"}: ${jaEstavam.map((d) => `Nº ${d.numero}`).join(", ")}.`);
+  }
+  if (naoAchei.length) {
+    linhas.push(`⚠️ Não encontrei a despesa ${naoAchei.map((n) => `Nº ${n}`).join(", ")}. Confira o número na tela de Despesas ou em "últimas despesas".`);
+  }
+
+  const voltar: Botao[][] | undefined = mudar.length === 1
+    ? [[{ texto: pago ? "↩️ Voltar para a pagar" : "✅ Marcar como paga", dado: `despesa ${mudar[0].numero} ${pago ? "a pagar" : "paga"}` }]]
+    : undefined;
+  return { texto: linhas.join("\n"), voltar };
 }

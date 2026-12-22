@@ -4,8 +4,8 @@ import { createHmac } from "node:crypto";
 import { chaveNumero, mesmoNumero } from "./numero.ts";
 import { assinaturaValida } from "./assinatura.ts";
 import {
-  acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoResumoDespesas,
-  comandoSimples, confirmaCriarCategoria, dataFalada, detalhesPagamento, normalizar,
+  acharPorNome, comandoLaudo, comandoPagamento, comandoPagarDespesa, comandoResumoClinica,
+  comandoResumoDespesas, comandoSimples, comandoUltimos, confirmaCriarCategoria, dataFalada, detalhesPagamento, normalizar,
 } from "./texto.ts";
 import { camposFaltando, rascunhoVazio, textoConfirmacao } from "./rascunho.ts";
 import {
@@ -236,4 +236,34 @@ test("rascunho de despesa: categoria existente, categoria nova com confirmação
   assert.equal(r3.pago, true);
   assert.deepEqual(camposFaltandoDespesa(r3), []);
   assert.match(textoEditarDespesa(r3, hoje, cats), /O que quer mudar ou acrescentar/);
+});
+
+test("comando de últimos atendimentos e últimas despesas", () => {
+  assert.deepEqual(comandoUltimos("me mande os 10 últimos atendimentos"), { alvo: "atendimentos", quantidade: 10, limitado: false });
+  assert.deepEqual(comandoUltimos("15 últimos atendimentos"), { alvo: "atendimentos", quantidade: 15, limitado: false });
+  assert.deepEqual(comandoUltimos("últimos atendimentos"), { alvo: "atendimentos", quantidade: 10, limitado: false });
+  assert.deepEqual(comandoUltimos("últimas 12 despesas"), { alvo: "despesas", quantidade: 12, limitado: false });
+  assert.deepEqual(comandoUltimos("me manda as últimas despesas"), { alvo: "despesas", quantidade: 10, limitado: false });
+  assert.deepEqual(comandoUltimos("5 últimos gastos"), { alvo: "despesas", quantidade: 5, limitado: false });
+  assert.deepEqual(comandoUltimos("últimos 50 atendimentos"), { alvo: "atendimentos", quantidade: 30, limitado: true });
+  // não confunde
+  assert.equal(comandoUltimos("despesas mês passado"), null);
+  assert.equal(comandoUltimos("despesas último mês"), null);
+  assert.equal(comandoUltimos("desfazer último atendimento"), null);
+});
+
+test("comando de marcar despesa como paga ou a pagar pelo número", () => {
+  assert.deepEqual(comandoPagarDespesa("marcar como paga a despesa 5"), { pago: true, numeros: [5] });
+  assert.deepEqual(comandoPagarDespesa("despesa 11 paga"), { pago: true, numeros: [11] });
+  assert.deepEqual(comandoPagarDespesa("paguei as despesas 5, 6 e 7"), { pago: true, numeros: [5, 6, 7] });
+  assert.deepEqual(comandoPagarDespesa("despesa número 8 quitada"), { pago: true, numeros: [8] });
+  assert.deepEqual(comandoPagarDespesa("despesa 5 a pagar"), { pago: false, numeros: [5] });
+  assert.deepEqual(comandoPagarDespesa("voltar a despesa 5 para pendente"), { pago: false, numeros: [5] });
+  assert.deepEqual(comandoPagarDespesa("despesa 5 não paga"), { pago: false, numeros: [5] });
+  // não confunde com lançamento de nova despesa
+  assert.equal(comandoPagarDespesa("despesa 500 aluguel já paga"), null);
+  assert.equal(comandoPagarDespesa("despesa de 250 reais combustível paga"), null);
+  assert.equal(comandoPagarDespesa("despesa R$ 50 paga"), null);
+  assert.equal(comandoPagarDespesa("despesa 120,50 paga"), null);
+  assert.equal(comandoPagarDespesa("marcar despesa como paga"), null); // sem número
 });

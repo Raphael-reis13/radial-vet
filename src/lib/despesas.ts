@@ -24,6 +24,7 @@ export function iconeCategoria(nome: string) {
 
 export type Despesa = {
   id: string;
+  numero?: number | null;
   data: string;
   categoria: string;
   descricao: string;

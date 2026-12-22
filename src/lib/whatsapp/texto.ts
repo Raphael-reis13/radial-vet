@@ -33,12 +33,13 @@ export function confirmaCriarCategoria(texto: string): boolean {
 
 /**
  * Pedido de resumo de despesas de um mês específico ("despesas mês passado", "despesas de outubro", "resumo de despesas em novembro").
- * Nunca confunde com lançamento de despesa (que traz valor/reais/descrição de gasto).
+ * Nunca confunde com lançamento de despesa (que traz valor/reais/descrição de gasto) nem com "últimas despesas".
  */
 export function comandoResumoDespesas(texto: string, hoje: string): { mes: string } | null {
   const n = normalizar(texto);
   if (!/\bdespesas?\b/.test(n)) return null;
-  if (/\d/.test(n) || /\b(reais|real|valor|parcela|parcelas|repetir|paga|pago|paguei|gasto|combustivel|gasolina|manutencao)\b/.test(n)) return null;
+  if (/\b(ultimos?|ultimas?|recentes?)\b/.test(n)) return null;
+  if (/\d/.test(n) || /\b(reais|real|valor|parcela|parcelas|repetir|paga|pago|pagas|paguei|gasto|combustivel|gasolina|manutencao)\b/.test(n)) return null;
   const [a, m] = hoje.split("-").map(Number);
   if (/\b(mes passado|ultimo mes|mes anterior)\b/.test(n)) {
     return { mes: m === 1 ? `${a - 1}-12` : `${a}-${dois(m - 1)}` };
@@ -51,6 +52,71 @@ export function comandoResumoDespesas(texto: string, hoje: string): { mes: strin
     return { mes: hoje.slice(0, 7) };
   }
   return null;
+}
+
+export type ComandoUltimos = { alvo: "atendimentos" | "despesas"; quantidade: number; limitado: boolean };
+
+/**
+ * "Últimos 10 atendimentos", "me manda os 15 últimos atendimentos", "últimas 10 despesas", "5 últimas despesas", "últimos gastos".
+ * Padrão: 10 itens; máximo: 30 (se pedir mais, limita a 30 e sinaliza `limitado: true`).
+ */
+export function comandoUltimos(texto: string): ComandoUltimos | null {
+  const n = normalizar(texto);
+  const temUltimo = /\b(ultimos?|ultimas?|recentes?)\b/.test(n);
+  if (!temUltimo) return null;
+  // evita confundir com "último mês" ou "desfazer último"
+  if (/\b(ultimo mes|mes passado|desfazer|apagar|cancelar)\b/.test(n)) return null;
+
+  const ehAtend = /\batendimentos?\b/.test(n);
+  const ehDesp = /\b(despesas?|gastos?)\b/.test(n);
+  if (!ehAtend && !ehDesp) return null;
+  if (ehAtend && ehDesp) return null;
+  // evita confundir com lançamento (valores em reais, projeções, etc.)
+  if (/\b(reais|real|projecao|projecoes|chapa|chapas|tutor|laudista|plantao)\b/.test(n)) return null;
+
+  const numMatch = n.match(/\b(\d{1,3})\b/);
+  const pedido = numMatch ? Number(numMatch[1]) : 10;
+  if (!Number.isSafeInteger(pedido) || pedido < 1) return null;
+  const limitado = pedido > 30;
+  const quantidade = Math.min(30, pedido);
+  return { alvo: ehAtend ? "atendimentos" : "despesas", quantidade, limitado };
+}
+
+export type ComandoPagarDespesa = { pago: boolean; numeros: number[] };
+
+const PALAVRAS_PAGAR_DESPESA = new Set([
+  "despesa", "despesas", "numero", "numeros", "n", "no", "na", "nos", "nas",
+  "a", "o", "as", "os", "de", "da", "do", "das", "dos", "e", "em", "para", "pra", "por", "favor",
+  "como", "marcar", "marca", "marque", "colocar", "coloca", "mudar", "muda", "alterar", "altera",
+  "paga", "pagas", "pago", "pagos", "paguei", "pagar", "pagamento", "quitada", "quitadas", "quitado", "quitei",
+  "ja", "foi", "foram", "esta", "estao", "ta", "tao", "status", "situacao",
+  "nao", "pendente", "pendentes", "aberto", "aberta", "voltar", "volta", "desfazer", "estornar",
+]);
+
+/**
+ * "Marcar como paga a despesa 5", "despesa 5 paga", "despesas 5 e 6 pagas", "paguei a despesa 5",
+ * ou "despesa 5 a pagar" / "despesa 5 não paga" / "despesa 5 pendente".
+ * Aceita apenas frases desse comando (sem palavras de descrição de gasto nem valores com R$/centavos),
+ * evitando confundir com lançamento de uma nova despesa (ex.: "despesa 500 aluguel paga").
+ */
+export function comandoPagarDespesa(texto: string): ComandoPagarDespesa | null {
+  if (/r\$|\d+[.,]\d+/i.test(texto)) return null;
+  const n = normalizar(texto);
+  if (!/\bdespesas?\b/.test(n)) return null;
+
+  const palavras = n.split(" ");
+  if (palavras.some((p) => !/^\d+$/.test(p) && !PALAVRAS_PAGAR_DESPESA.has(p))) return null;
+
+  const aPagar = /\b(a pagar|nao paga|nao pagas|nao pago|nao paguei|pendente|pendentes|em aberto|aberta|voltar|volta|desfazer pagamento|estornar)\b/.test(n);
+  const paga = /\b(paga|pagas|pago|pagos|paguei|quitada|quitadas|quitado|quitei)\b/.test(n);
+  if (!aPagar && !paga) return null;
+
+  const lista = n.match(/\b(?:despesas?|numeros?|n)\s+(\d+(?:\s+(?:e\s+)?\d+)*)/);
+  const bruto = lista ? lista[1] : (n.match(/\b\d+\b/g) ?? []).join(" ");
+  const numeros = [...new Set((bruto.match(/\d+/g) ?? []).map(Number).filter((x) => Number.isSafeInteger(x) && x > 0))];
+  if (numeros.length === 0 || numeros.length > 20) return null;
+
+  return { pago: !aPagar, numeros };
 }
 
 export type ComandoLaudo = { status: "enviado" | "pendente"; numeros: number[] };
