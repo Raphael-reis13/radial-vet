@@ -2,16 +2,27 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { buscarTudo } from "@/lib/paginacao";
-import { hojeISO, intervaloMes } from "@/lib/dados";
+import { hojeISO, intervaloMes, type Config } from "@/lib/dados";
+import { somarMeses } from "@/lib/datas";
+import { carregarCategoriasExtras, CATEGORIAS_DESPESA, iconeCategoria, totaisDespesas, type Despesa } from "@/lib/despesas";
 import { carregarPrevia, nomeArquivo, nomeMes, STATUS_FECHAMENTO } from "@/lib/fechamento";
+import { estimarDoPeriodo } from "@/lib/imposto-dados";
 import { gerarPdfFechamento } from "@/lib/pdf-fechamento";
 import { lerFormas } from "@/lib/forma-cobranca";
 import { FORMAS_PAGAMENTO } from "@/lib/pagamento";
 import { contasUsadas } from "@/lib/contas";
 import { calcularValor, tabelaDaClinica } from "@/lib/precos";
+import { comparar, percentual, separarRecebido } from "@/lib/resumo";
 import { mesmoNumero } from "./numero.ts";
-import { acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoSimples, detalhesPagamento, type ComandoPagamento } from "./texto.ts";
+import {
+  acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoResumoDespesas,
+  comandoSimples, confirmaCriarCategoria, detalhesPagamento, type ComandoPagamento,
+} from "./texto.ts";
 import { camposFaltando, moeda, rascunhoVazio, textoConfirmacao, textoEditar, type Rascunho } from "./rascunho.ts";
+import {
+  camposFaltandoDespesa, ehRascunhoDespesa, mesclarDespesa, rascunhoDespesaVazio,
+  textoConfirmacaoDespesa, textoEditarDespesa, type RascunhoDespesa,
+} from "./rascunho-despesa.ts";
 import { extrairAtendimento, type Extracao } from "./extracao.ts";
 import { baixarMidia, enviarTexto } from "./meta.ts";
 import { transcreverAudio, transcricaoConfigurada } from "./transcricao.ts";
@@ -49,6 +60,7 @@ const VALIDADE_RASCUNHO_MS = 2 * 60 * 60 * 1000; // 2 horas
 const LIMITE_DESFAZER_MS = 24 * 60 * 60 * 1000; // só dá para desfazer pelo bot em até 24 h
 
 const EXEMPLO = "_Vetcenter, hoje, Thor, tutor Douglas, cachorro, Poodle, 8 anos, 3 projeções, tórax, laudo Marina_";
+const EXEMPLO_DESPESA = "_despesa 250 combustível posto Shell hoje_ ou _despesa 500 parcela contabilidade dia 31/12, repetir 5 meses, já paga_";
 
 export function textoAjuda(origem: Canal["origem"]): string {
   return [
@@ -56,17 +68,21 @@ export function textoAjuda(origem: Canal["origem"]): string {
     "Mande texto ou áudio, por exemplo:",
     EXEMPLO,
     "",
+    "*Despesas (texto ou áudio):* mande os dados da despesa, por exemplo:",
+    EXEMPLO_DESPESA,
+    "Obrigatórios: *descrição*, *valor* e *categoria* (a data assume hoje se não falar; a situação padrão é *A pagar*, ou diga _já paga_). Se a categoria ainda não existir, eu mostro as cadastradas e deixo você escolher ou criar a nova antes de lançar. Também dá para repetir pelos próximos meses e *Editar* antes de confirmar.",
+    "",
     "*Laudo enviado:* mande (texto ou áudio) _enviei o laudo do atendimento 15_. Vários de uma vez: _enviei os laudos dos atendimentos 15, 16 e 17_. Para voltar: _laudo do atendimento 15 pendente_. O número (Nº) aparece na lista de atendimentos e na mensagem de lançamento.",
     "",
     `*Pagamento:* _atendimento 15 pago em Pix na conta Nubank dia 10/12_. Obrigatórios: *forma* (${FORMAS_PAGAMENTO.join(", ")}) e *data* (hoje, ontem, dia 10, 10/12...). A conta é opcional. Vários: _atendimentos 15 e 16 pagos no boleto hoje_. Para voltar: _atendimento 15 em aberto_.`,
     "",
     "*Resumo da clínica (com PDF):* _resumo da clínica AmiPets_ (até hoje). Outro mês: _fechamento da Vetcenter mês passado_ ou _cobrança da Petlar em outubro_. Mostra total, pago e pendente" + (origem === "telegram" ? " e manda o PDF." : "; o PDF você baixa pelo sistema."),
     "",
-    "Campos obrigatórios: clínica, animal, espécie, raça, idade, laudista e, no raio-x, projeções e região. Se faltar algo, eu peço.",
-    "Eu respondo com o resumo e o valor. Responda *SIM* para lançar, *NÃO* para cancelar, ou mande a correção (ou toque em *Editar*).",
+    "No atendimento, campos obrigatórios: clínica, animal, espécie, raça, idade, laudista e, no raio-x, projeções e região. Se faltar algo, eu peço.",
+    "Eu respondo com o resumo. Responda *SIM* para lançar, *NÃO* para cancelar, ou mande a correção (ou toque em *Editar*).",
     origem === "telegram"
-      ? "Comandos: /resumo (hoje) · /mes · /desfazer (apaga o último lançado por aqui) · /cancelar · /ajuda"
-      : "Comandos: *resumo hoje* · *resumo mês* · *desfazer*",
+      ? "Comandos: /resumo (hoje) · /mes (mês com lucro previsto) · /despesas (mês ou _despesas mês passado_) · /desfazer · /cancelar · /ajuda"
+      : "Comandos: *resumo hoje* · *resumo mês* · *despesas* · *desfazer*",
   ].join("\n");
 }
 
@@ -114,19 +130,22 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
   const { usuarioId, chave } = canal;
   const enviar = canal.enviar;
 
-  const [{ data: clinicas }, { data: laudistas }] = await Promise.all([
+  const [{ data: clinicas }, { data: laudistas }, extrasCat] = await Promise.all([
     db.from("clinicas").select("id, nome").eq("ativo", true).order("nome"),
     db.from("laudistas").select("id, nome").eq("ativo", true).order("nome"),
+    carregarCategoriasExtras(db),
   ]);
   const listaClinicas = (clinicas ?? []) as { id: string; nome: string }[];
   const listaLaudistas = (laudistas ?? []) as { id: string; nome: string }[];
+  const listaCategorias = [...new Set([...CATEGORIAS_DESPESA.slice(0, -1), ...extrasCat, "Outros"])];
 
   // Texto da mensagem (transcreve se for áudio)
   let texto = entrada.texto ?? "";
   let veioDeAudio = false;
   if (entrada.tipo === "audio") {
     const midia = await canal.baixarAudio();
-    const transcrito = midia ? await transcreverAudio(midia.bytes, midia.mime, [...listaClinicas, ...listaLaudistas].map((x) => x.nome)) : null;
+    const dicas = [...listaClinicas.map((x) => x.nome), ...listaLaudistas.map((x) => x.nome), ...listaCategorias];
+    const transcrito = midia ? await transcreverAudio(midia.bytes, midia.mime, dicas) : null;
     if (!transcrito) {
       await enviar(transcricaoConfigurada()
         ? "Não consegui entender o áudio. Tente de novo ou mande por texto."
@@ -143,18 +162,49 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
 
   const hoje = hojeISO();
 
-  // Botão "Desfazer" de um lançamento (volta como "desfazer:<id>")
+  // Botões "Desfazer" de um lançamento (atendimento, despesa única ou série de despesas)
   const botaoDesfazer = texto.match(/^desfazer:([\w-]{8,64})$/);
   if (botaoDesfazer) return void (await enviar(await desfazer(db, usuarioId, botaoDesfazer[1])));
+  const botaoDesfDesp = texto.match(/^desf_d:([\w-]{8,64})$/);
+  if (botaoDesfDesp) return void (await enviar(await desfazerDespesa(db, usuarioId, { id: botaoDesfDesp[1] })));
+  const botaoDesfSerie = texto.match(/^desf_s:([\w-]{8,64})$/);
+  if (botaoDesfSerie) return void (await enviar(await desfazerDespesa(db, usuarioId, { serieId: botaoDesfSerie[1] })));
 
-  const rascunho = await lerRascunho(db, chave);
+  const rascunhoAtivo = await lerRascunho(db, chave);
+  const rascunhoAtend = rascunhoAtivo?.tipo === "atendimento" ? rascunhoAtivo.dados : null;
+  const rascunhoDesp = rascunhoAtivo?.tipo === "despesa" ? rascunhoAtivo.dados : null;
+
+  // Botões rápidos da despesa: escolher categoria existente ("cat:0") ou confirmar criação da nova ("criar_cat")
+  if (rascunhoDesp) {
+    const btCat = texto.match(/^cat:(\d{1,2})$/);
+    if (btCat) {
+      const escolhida = listaCategorias[Number(btCat[1])];
+      if (escolhida) {
+        const atualizado: RascunhoDespesa = { ...rascunhoDesp, categoria: escolhida, categoria_sugerida: null, categoria_nova: false };
+        await salvarRascunho(db, chave, usuarioId, atualizado);
+        return void (await enviar(textoConfirmacaoDespesa(atualizado, hoje, listaCategorias), botoesDaDespesa(atualizado, listaCategorias)));
+      }
+    }
+    if ((texto === "criar_cat" || confirmaCriarCategoria(texto)) && rascunhoDesp.categoria_sugerida && !rascunhoDesp.categoria) {
+      const atualizado: RascunhoDespesa = {
+        ...rascunhoDesp,
+        categoria: rascunhoDesp.categoria_sugerida,
+        categoria_sugerida: null,
+        categoria_nova: true,
+      };
+      await salvarRascunho(db, chave, usuarioId, atualizado);
+      return void (await enviar(textoConfirmacaoDespesa(atualizado, hoje, listaCategorias), botoesDaDespesa(atualizado, listaCategorias)));
+    }
+  }
+
   // Um áudio curto dizendo "sim" também vale
   const cmd = comandoSimples(texto);
 
   // Pagamento que ficou faltando forma/data: a próxima mensagem completa (ex.: "Pix", "hoje", "conta Nubank")
   const pendente = await lerPagamentoPendente(db, chave + SUFIXO_PAGAMENTO);
-  if (pendente && cmd !== "nao" && cmd !== "ajuda" && cmd !== "desfazer"
-    && !comandoPagamento(texto, hoje) && !comandoLaudo(texto) && !comandoResumoClinica(texto, listaClinicas, hoje)) {
+  if (pendente && cmd !== "nao" && cmd !== "ajuda" && cmd !== "desfazer" && cmd !== "resumo_despesas"
+    && !comandoPagamento(texto, hoje) && !comandoLaudo(texto) && !comandoResumoClinica(texto, listaClinicas, hoje)
+    && !comandoResumoDespesas(texto, hoje)) {
     const d = detalhesPagamento(texto, hoje, await contasUsadas(db));
     if (d.forma || d.data || d.conta) {
       const r = await mudarPagamento(db, {
@@ -167,30 +217,51 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
   if (cmd === "ajuda") return void (await enviar(textoAjuda(canal.origem)));
   if (cmd === "resumo_dia") return void (await enviar(await resumo(db, hoje, hoje, `hoje (${hoje.split("-").reverse().join("/")})`)));
   if (cmd === "resumo_mes") {
-    const { inicio, fim } = intervaloMes(hoje.slice(0, 7));
-    return void (await enviar(await resumo(db, inicio, fim, "o mês")));
+    const mesAtual = hoje.slice(0, 7);
+    const { inicio, fim } = intervaloMes(mesAtual);
+    return void (await enviar(await resumo(db, inicio, fim, nomeMes(mesAtual))));
   }
-  if (cmd === "desfazer") return void (await enviar(await desfazer(db, usuarioId)));
+  if (cmd === "resumo_despesas") return void (await enviar(await resumoDespesas(db, hoje.slice(0, 7))));
+  if (cmd === "desfazer") return void (await enviar(await desfazerUltimo(db, usuarioId, chave)));
   if (cmd === "nao") {
     if (pendente) await db.from("whatsapp_rascunhos").delete().eq("numero", chave + SUFIXO_PAGAMENTO);
-    if (rascunho) await db.from("whatsapp_rascunhos").delete().eq("numero", chave);
-    return void (await enviar(rascunho || pendente ? "Cancelado. Nada foi lançado." : "Não há nada pendente para cancelar."));
+    if (rascunhoAtivo) await db.from("whatsapp_rascunhos").delete().eq("numero", chave);
+    return void (await enviar(rascunhoAtivo || pendente ? "Cancelado. Nada foi lançado." : "Não há nada pendente para cancelar."));
   }
   if (cmd === "editar") {
-    if (!rascunho) return void (await enviar("Não há atendimento em andamento para editar. Mande os dados de um atendimento (ou /ajuda)."));
-    return void (await enviar(textoEditar(rascunho, hoje), botoesDoRascunho(rascunho)));
+    if (rascunhoDesp) return void (await enviar(textoEditarDespesa(rascunhoDesp, hoje, listaCategorias), botoesDaDespesa(rascunhoDesp, listaCategorias)));
+    if (rascunhoAtend) return void (await enviar(textoEditar(rascunhoAtend, hoje), botoesDoRascunho(rascunhoAtend)));
+    return void (await enviar("Não há lançamento em andamento para editar. Mande os dados de um atendimento ou despesa (ou /ajuda)."));
   }
   if (cmd === "sim") {
-    if (!rascunho) return void (await enviar("Não há atendimento pendente. Mande os dados do atendimento (ou /ajuda)."));
-    const falta = camposFaltando(rascunho);
+    if (rascunhoDesp) {
+      const falta = camposFaltandoDespesa(rascunhoDesp);
+      if (falta.length) {
+        return void (await enviar(textoConfirmacaoDespesa(rascunhoDesp, hoje, listaCategorias), botoesDaDespesa(rascunhoDesp, listaCategorias)));
+      }
+      const r = await lancarDespesa(db, rascunhoDesp, canal);
+      return void (await enviar(r.texto, r.desfazerDado ? [[{ texto: "↩️ Desfazer", dado: r.desfazerDado }]] : undefined));
+    }
+    if (!rascunhoAtend) return void (await enviar("Não há lançamento pendente. Mande os dados de um atendimento ou despesa (ou /ajuda)."));
+    const falta = camposFaltando(rascunhoAtend);
     if (falta.length) {
       return void (await enviar(
-        textoConfirmacao(rascunho, null, hoje, { clinicas: listaClinicas.map((c) => c.nome), laudistas: listaLaudistas.map((l) => l.nome) }),
-        botoesDoRascunho(rascunho),
+        textoConfirmacao(rascunhoAtend, null, hoje, { clinicas: listaClinicas.map((c) => c.nome), laudistas: listaLaudistas.map((l) => l.nome) }),
+        botoesDoRascunho(rascunhoAtend),
       ));
     }
-    const r = await lancar(db, rascunho, canal);
+    const r = await lancar(db, rascunhoAtend, canal);
     return void (await enviar(r.texto, r.id ? [[{ texto: "↩️ Desfazer", dado: `desfazer:${r.id}` }]] : undefined));
+  }
+
+  // Se falta só escolher uma categoria existente na despesa, aceita o nome direto sem gastar chamada de IA
+  if (rascunhoDesp && !rascunhoDesp.categoria) {
+    const achada = acharPorNome(listaCategorias.map((c) => ({ id: c, nome: c })), texto);
+    if (achada.tipo === "ok") {
+      const atualizado: RascunhoDespesa = { ...rascunhoDesp, categoria: achada.nome, categoria_sugerida: null, categoria_nova: false };
+      await salvarRascunho(db, chave, usuarioId, atualizado);
+      return void (await enviar(textoConfirmacaoDespesa(atualizado, hoje, listaCategorias), botoesDaDespesa(atualizado, listaCategorias)));
+    }
   }
 
   // "Enviei o laudo do atendimento 15": muda o laudo para enviado (ou pendente) sem passar pela IA
@@ -212,40 +283,87 @@ export async function conversar(db: SupabaseClient, canal: Canal, entrada: Entra
   const pedidoClinica = comandoResumoClinica(texto, listaClinicas, hoje);
   if (pedidoClinica) return void (await resumoDaClinica(db, canal, pedidoClinica.achado, pedidoClinica.mes, hoje, listaClinicas.map((c) => c.nome)));
 
-  // Mensagem livre: a IA extrai os campos
+  // "Despesas mês passado", "despesas de outubro", "resumo de despesas"
+  const pedidoDesp = comandoResumoDespesas(texto, hoje);
+  if (pedidoDesp) return void (await enviar(await resumoDespesas(db, pedidoDesp.mes)));
+
+  // Mensagem livre: a IA extrai os campos (atendimento ou despesa)
+  const faltandoAtual = rascunhoDesp
+    ? camposFaltandoDespesa(rascunhoDesp)
+    : rascunhoAtend
+      ? camposFaltando(rascunhoAtend)
+      : undefined;
   const ext = await extrairAtendimento({
     texto, hoje,
     clinicas: listaClinicas.map((c) => c.nome),
     laudistas: listaLaudistas.map((l) => l.nome),
-    rascunho,
-    faltando: rascunho ? camposFaltando(rascunho) : undefined,
+    categorias: listaCategorias,
+    rascunho: rascunhoAtivo?.dados ?? null,
+    tipoRascunho: rascunhoAtivo?.tipo ?? null,
+    faltando: faltandoAtual,
   });
   if (!ext) {
     return void (await enviar("Não consegui interpretar a mensagem. Tente de novo ou mande /ajuda."));
   }
+
+  const eco = veioDeAudio ? `🎙️ Entendi: _"${texto}"_\n\n` : "";
+
+  if (ext.fala_de_despesa) {
+    const base = rascunhoDesp && !ext.nova_despesa ? rascunhoDesp : rascunhoDespesaVazio();
+    const novo = mesclarDespesa(base, ext, listaCategorias);
+    novo.veio_de_audio = veioDeAudio || base.veio_de_audio;
+    await salvarRascunho(db, chave, usuarioId, novo);
+    return void (await enviar(
+      eco + textoConfirmacaoDespesa(novo, hoje, listaCategorias),
+      botoesDaDespesa(novo, listaCategorias),
+    ));
+  }
+
   if (!ext.fala_de_atendimento) return void (await enviar(textoAjuda(canal.origem)));
 
-  const base = rascunho && !ext.novo_atendimento ? rascunho : rascunhoVazio();
+  const base = rascunhoAtend && !ext.novo_atendimento ? rascunhoAtend : rascunhoVazio();
   const novo = mesclar(base, ext, listaClinicas, listaLaudistas);
   novo.veio_de_audio = veioDeAudio || base.veio_de_audio;
 
-  await db.from("whatsapp_rascunhos").upsert({ numero: chave, usuario_id: usuarioId, dados: novo, criado_em: new Date().toISOString() });
+  await salvarRascunho(db, chave, usuarioId, novo);
 
   const valor = await calcularValorDoRascunho(db, novo);
-  const eco = veioDeAudio ? `🎙️ Entendi: _"${texto}"_\n\n` : "";
   await enviar(
     eco + textoConfirmacao(novo, valor, hoje, { clinicas: listaClinicas.map((c) => c.nome), laudistas: listaLaudistas.map((l) => l.nome) }),
     botoesDoRascunho(novo),
   );
 }
 
-/** Botões sob o resumo: Lançar só aparece quando está tudo preenchido; Editar e Cancelar sempre. */
+/** Botões sob o resumo do atendimento: Lançar só aparece quando está tudo preenchido; Editar e Cancelar sempre. */
 function botoesDoRascunho(r: Rascunho): Botao[][] {
   const completo = camposFaltando(r).length === 0;
   const linha: Botao[] = [];
   if (completo) linha.push({ texto: "✅ Lançar", dado: "sim" });
   linha.push({ texto: "✏️ Editar", dado: "editar" }, { texto: "❌ Cancelar", dado: "nao" });
   return [linha];
+}
+
+const encurtar = (s: string, max: number) => (s.length <= max ? s : s.slice(0, max - 1) + "…");
+
+/** Botões sob o resumo da despesa: atalhos de categoria quando falta/é nova + Lançar (se completo), Editar e Cancelar. */
+function botoesDaDespesa(r: RascunhoDespesa, categorias: string[]): Botao[][] {
+  const linhas: Botao[][] = [];
+  if (!r.categoria) {
+    if (r.categoria_sugerida) {
+      linhas.push([{ texto: `➕ Criar e usar "${encurtar(r.categoria_sugerida, 24)}"`, dado: "criar_cat" }]);
+    }
+    const visiveis = categorias.slice(0, 8);
+    for (let i = 0; i < visiveis.length; i += 2) {
+      const par: Botao[] = [{ texto: `${iconeCategoria(visiveis[i])} ${encurtar(visiveis[i], 20)}`, dado: `cat:${i}` }];
+      if (visiveis[i + 1]) par.push({ texto: `${iconeCategoria(visiveis[i + 1])} ${encurtar(visiveis[i + 1], 20)}`, dado: `cat:${i + 1}` });
+      linhas.push(par);
+    }
+  }
+  const acoes: Botao[] = [];
+  if (camposFaltandoDespesa(r).length === 0) acoes.push({ texto: "✅ Lançar", dado: "sim" });
+  acoes.push({ texto: "✏️ Editar", dado: "editar" }, { texto: "❌ Cancelar", dado: "nao" });
+  linhas.push(acoes);
+  return linhas;
 }
 
 /** Muda o status do laudo de atendimentos pelo número ("enviei o laudo do atendimento 15"). */
@@ -456,14 +574,25 @@ export function mesclar(
 
 const primeiraMaiuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
-async function lerRascunho(db: SupabaseClient, chave: string): Promise<Rascunho | null> {
+type RascunhoAtivo = { tipo: "atendimento"; dados: Rascunho } | { tipo: "despesa"; dados: RascunhoDespesa };
+
+const SUFIXO_ULT_DESP = "#ult_desp";
+
+async function salvarRascunho(db: SupabaseClient, chave: string, usuarioId: string, dados: Rascunho | RascunhoDespesa) {
+  await db.from("whatsapp_rascunhos").upsert({ numero: chave, usuario_id: usuarioId, dados, criado_em: new Date().toISOString() });
+}
+
+async function lerRascunho(db: SupabaseClient, chave: string): Promise<RascunhoAtivo | null> {
   const { data } = await db.from("whatsapp_rascunhos").select("dados, criado_em").eq("numero", chave).maybeSingle();
   if (!data) return null;
   if (Date.now() - new Date(data.criado_em as string).getTime() > VALIDADE_RASCUNHO_MS) {
     await db.from("whatsapp_rascunhos").delete().eq("numero", chave);
     return null;
   }
-  return { ...rascunhoVazio(), ...(data.dados as Partial<Rascunho>) };
+  if (ehRascunhoDespesa(data.dados)) {
+    return { tipo: "despesa", dados: { ...rascunhoDespesaVazio(), ...data.dados } };
+  }
+  return { tipo: "atendimento", dados: { ...rascunhoVazio(), ...(data.dados as Partial<Rascunho>) } };
 }
 
 async function calcularValorDoRascunho(db: SupabaseClient, r: Rascunho): Promise<number | null> {
@@ -550,14 +679,140 @@ async function desfazer(db: SupabaseClient, usuarioId: string, id?: string): Pro
   return `↩️ Desfeito${a.numero ? ` Nº ${a.numero}` : ""}: ${a.animal_nome} · ${a.clinicas?.nome ?? "—"} · ${moeda(Number(a.valor))}.`;
 }
 
-/** Resumo de um período por comando ("resumo hoje" / "resumo mês"). */
+/** Grava a despesa (e as repetições mensais com o mesmo serie_id, se houver). */
+async function lancarDespesa(db: SupabaseClient, r: RascunhoDespesa, canal: Canal): Promise<{ texto: string; desfazerDado?: string }> {
+  if (!r.descricao || r.valor === null || !r.categoria) {
+    return { texto: "Faltam dados obrigatórios da despesa. Confira descrição, valor e categoria." };
+  }
+  if (r.categoria_nova) {
+    await db.from("categorias_despesa").insert({ nome: r.categoria }); // ignora se já existir
+  }
+  const dataBase = r.data ?? hojeISO();
+  const repetir = Math.min(60, Math.max(0, Math.floor(r.repetir_meses || 0)));
+  const serie_id = repetir > 0 ? crypto.randomUUID() : null;
+  const linhas = Array.from({ length: repetir + 1 }, (_, i) => ({
+    data: somarMeses(dataBase, i),
+    categoria: r.categoria,
+    descricao: r.descricao,
+    valor: r.valor,
+    observacoes: r.observacoes,
+    serie_id,
+    pago: i === 0 ? r.pago : false,
+    criado_por: canal.usuarioId,
+  }));
+
+  const { data, error } = await db.from("despesas").insert(linhas).select("id");
+  if (error) {
+    console.error(`[${canal.origem}] erro ao lançar despesa:`, error.message);
+    return { texto: "Não consegui salvar a despesa agora. Tente de novo ou lance pelo sistema." };
+  }
+  await db.from("whatsapp_rascunhos").delete().eq("numero", canal.chave);
+
+  const primeiroId = (data as { id: string }[] | null)?.[0]?.id;
+  const desfazerDado = serie_id ? `desf_s:${serie_id}` : primeiroId ? `desf_d:${primeiroId}` : undefined;
+  if (primeiroId) {
+    await db.from("whatsapp_rascunhos").upsert({
+      numero: canal.chave + SUFIXO_ULT_DESP,
+      usuario_id: canal.usuarioId,
+      dados: { id: primeiroId, serie_id, criado_em: new Date().toISOString() },
+      criado_em: new Date().toISOString(),
+    });
+  }
+
+  const sufixoRep = repetir > 0 ? ` (${repetir + 1}x mensais)` : "";
+  const sufixoSit = r.pago ? (repetir > 0 ? " · 1ª paga" : " · paga") : " · a pagar";
+  return {
+    texto: `✅ Despesa lançada: ${r.descricao} · ${r.categoria} · ${moeda(r.valor)}${sufixoRep}${sufixoSit}.\nPode mandar a próxima.`,
+    desfazerDado,
+  };
+}
+
+/** Apaga uma despesa (ou a série inteira criada junto) lançada pelo bot em até 24 h. */
+async function desfazerDespesa(db: SupabaseClient, usuarioId: string, alvo: { id?: string; serieId?: string }): Promise<string> {
+  if (alvo.serieId) {
+    const { data } = await db
+      .from("despesas")
+      .select("id, descricao, valor, criado_em")
+      .eq("serie_id", alvo.serieId)
+      .eq("criado_por", usuarioId)
+      .order("data");
+    const lista = (data ?? []) as { id: string; descricao: string; valor: number; criado_em: string }[];
+    if (lista.length === 0) return "Essa despesa já foi desfeita (ou não existe mais).";
+    if (Date.now() - new Date(lista[0].criado_em).getTime() > LIMITE_DESFAZER_MS) {
+      return `Já passou de 24 h desde o lançamento de ${lista[0].descricao}. Para apagar, use o sistema.`;
+    }
+    const { error } = await db.from("despesas").delete().eq("serie_id", alvo.serieId).eq("criado_por", usuarioId);
+    if (error) {
+      console.error("[desfazer despesa serie] erro:", error.message);
+      return "Não consegui desfazer agora. Tente pelo sistema.";
+    }
+    return `↩️ Desfeita a série de ${lista.length} despesas: ${lista[0].descricao} · ${moeda(Number(lista[0].valor))}.`;
+  }
+
+  const { data } = await db
+    .from("despesas")
+    .select("id, descricao, valor, categoria, criado_em")
+    .eq("id", alvo.id ?? "")
+    .eq("criado_por", usuarioId)
+    .maybeSingle();
+  const d = data as { id: string; descricao: string; valor: number; categoria: string; criado_em: string } | null;
+  if (!d) return "Essa despesa já foi desfeita (ou não existe mais).";
+  if (Date.now() - new Date(d.criado_em).getTime() > LIMITE_DESFAZER_MS) {
+    return `Já passou de 24 h desde o lançamento de ${d.descricao}. Para apagar, use o sistema.`;
+  }
+  const { error } = await db.from("despesas").delete().eq("id", d.id).eq("criado_por", usuarioId);
+  if (error) {
+    console.error("[desfazer despesa] erro:", error.message);
+    return "Não consegui desfazer agora. Tente pelo sistema.";
+  }
+  return `↩️ Despesa desfeita: ${d.descricao} · ${d.categoria} · ${moeda(Number(d.valor))}.`;
+}
+
+/** Comando /desfazer sem botão: desfaz o lançamento mais recente feito pelo bot (atendimento ou despesa). */
+async function desfazerUltimo(db: SupabaseClient, usuarioId: string, chave: string): Promise<string> {
+  const [{ data: ultAtend }, { data: ultDesp }] = await Promise.all([
+    db.from("atendimentos").select("id, criado_em").eq("criado_por", usuarioId).in("origem", ["whatsapp", "telegram"]).order("criado_em", { ascending: false }).limit(1),
+    db.from("whatsapp_rascunhos").select("dados, criado_em").eq("numero", chave + SUFIXO_ULT_DESP).maybeSingle(),
+  ]);
+  const tAtend = ultAtend?.[0]?.criado_em ? new Date(ultAtend[0].criado_em as string).getTime() : 0;
+  const tDesp = ultDesp?.criado_em ? new Date(ultDesp.criado_em as string).getTime() : 0;
+  if (tDesp > tAtend && ultDesp) {
+    const info = ultDesp.dados as { id?: string; serie_id?: string | null };
+    const resp = await desfazerDespesa(db, usuarioId, info.serie_id ? { serieId: info.serie_id } : { id: info.id });
+    await db.from("whatsapp_rascunhos").delete().eq("numero", chave + SUFIXO_ULT_DESP);
+    return resp;
+  }
+  return desfazer(db, usuarioId);
+}
+
+/** Resumo financeiro de um período ("/resumo" de hoje ou "/mes" do mês atual). */
 async function resumo(db: SupabaseClient, de: string, ate: string, rotulo: string): Promise<string> {
-  const lista = await buscarTudo<{ valor: number; laudo_status: string; clinicas: { nome: string } | null }>((a, b) =>
-    db.from("atendimentos").select("valor, laudo_status, clinicas(nome)").gte("data", de).lte("data", ate).order("id").range(a, b) as never,
-  );
-  if (lista.length === 0) return `Nenhum atendimento em ${rotulo}.`;
-  const total = lista.reduce((s, a) => s + Number(a.valor), 0);
+  type LinhaResumo = {
+    data: string;
+    valor: number;
+    valor_laudo: number;
+    laudo_status: string;
+    status_cobranca: string;
+    clinicas: { nome: string } | null;
+  };
+  const [lista, desp, { data: config }] = await Promise.all([
+    buscarTudo<LinhaResumo>((a, b) =>
+      db.from("atendimentos").select("data, valor, valor_laudo, laudo_status, status_cobranca, clinicas(nome)").gte("data", de).lte("data", ate).order("id").range(a, b) as never,
+    ),
+    totaisDespesas(db, de, ate),
+    db.from("configuracoes").select("*").eq("id", 1).maybeSingle(),
+  ]);
+
+  if (lista.length === 0 && desp.total === 0) return `Nenhum atendimento nem despesa em ${rotulo}.`;
+
+  const faturado = lista.reduce((s, a) => s + Number(a.valor), 0);
+  const { recebido, aReceber } = separarRecebido(lista);
+  const repasse = lista.reduce((s, a) => s + Number(a.valor_laudo ?? 0), 0);
+  const imposto = config && lista.length > 0 ? (await estimarDoPeriodo(db, config as Config, de, ate, lista)).total : 0;
+  const lucro = faturado - repasse - imposto - desp.total;
+  const margem = percentual(lucro, faturado);
   const pendentes = lista.filter((a) => a.laudo_status === "pendente").length;
+
   const porClinica = new Map<string, { qtd: number; total: number }>();
   for (const a of lista) {
     const k = a.clinicas?.nome ?? "—";
@@ -565,7 +820,59 @@ async function resumo(db: SupabaseClient, de: string, ate: string, rotulo: strin
     g.qtd++; g.total += Number(a.valor);
     porClinica.set(k, g);
   }
-  const linhas = [...porClinica.entries()].sort((a, b) => b[1].total - a[1].total).slice(0, 12)
+  const linhasClinicas = [...porClinica.entries()].sort((a, b) => b[1].total - a[1].total).slice(0, 12)
     .map(([n, g]) => `• ${n}: ${g.qtd} (${moeda(g.total)})`);
-  return [`*Resumo de ${rotulo}*`, `Atendimentos: ${lista.length}`, `Faturado: ${moeda(total)}`, `Laudos pendentes: ${pendentes}`, "", ...linhas].join("\n");
+
+  const linhas = [
+    `📊 *Resumo — ${rotulo}*`,
+    `Atendimentos: ${lista.length}${pendentes > 0 ? ` (${pendentes} laudo${pendentes === 1 ? "" : "s"} pendente${pendentes === 1 ? "" : "s"})` : ""}`,
+    `Faturado: ${moeda(faturado)}${faturado > 0 ? ` (recebido: ${moeda(recebido)} · a receber: ${moeda(aReceber)})` : ""}`,
+    `Repasse laudistas: ${moeda(repasse)}`,
+    `Imposto estimado: ${moeda(imposto)}`,
+    `Despesas: ${moeda(desp.total)}${desp.total > 0 ? ` (pagas: ${moeda(desp.pagas)} · a pagar: ${moeda(desp.total - desp.pagas)})` : ""}`,
+    `*Lucro previsto: ${moeda(lucro)}${margem !== "—" ? ` (${margem})` : ""}*`,
+  ];
+  if (linhasClinicas.length) linhas.push("", "*Por clínica:*", ...linhasClinicas);
+  return linhas.join("\n");
+}
+
+/** Resumo detalhado das despesas de um mês ("/despesas", "despesas mês passado", "despesas de outubro"). */
+async function resumoDespesas(db: SupabaseClient, mes: string): Promise<string> {
+  const { inicio, fim } = intervaloMes(mes);
+  const [anoAtual, mesAtual] = mes.split("-").map(Number);
+  const dtAnt = new Date(Date.UTC(anoAtual, mesAtual - 2, 1));
+  const mesAnt = `${dtAnt.getUTCFullYear()}-${String(dtAnt.getUTCMonth() + 1).padStart(2, "0")}`;
+  const ant = intervaloMes(mesAnt);
+
+  const [lista, despAnt] = await Promise.all([
+    buscarTudo<Despesa>((a, b) =>
+      db.from("despesas").select("*").gte("data", inicio).lte("data", fim).order("data").order("id").range(a, b) as never,
+    ),
+    totaisDespesas(db, ant.inicio, ant.fim),
+  ]);
+
+  if (lista.length === 0) return `💸 Nenhuma despesa lançada em *${nomeMes(mes)}*.`;
+
+  const total = lista.reduce((s, d) => s + Number(d.valor), 0);
+  const pagasLista = lista.filter((d) => d.pago);
+  const pagas = pagasLista.reduce((s, d) => s + Number(d.valor), 0);
+  const aPagar = total - pagas;
+  const qtdAPagar = lista.length - pagasLista.length;
+
+  const porCat = new Map<string, number>();
+  for (const d of lista) porCat.set(d.categoria, (porCat.get(d.categoria) ?? 0) + Number(d.valor));
+  const cats = [...porCat.entries()].sort((a, b) => b[1] - a[1]);
+
+  const linhas = [
+    `💸 *Despesas — ${nomeMes(mes)}*`,
+    `Total: *${moeda(total)}* (${lista.length} despesa${lista.length === 1 ? "" : "s"})`,
+    `Pagas: ${moeda(pagas)} (${pagasLista.length}) · A pagar: ${moeda(aPagar)} (${qtdAPagar})`,
+  ];
+  if (despAnt.total > 0) {
+    const cmp = comparar(total, despAnt.total);
+    if (cmp.diferenca === 0) linhas.push("Comparação: igual ao mês anterior");
+    else linhas.push(`Comparação: ${cmp.diferenca > 0 ? "▲" : "▼"} ${cmp.percentual !== null ? `${Math.abs(cmp.percentual)}%` : moeda(Math.abs(cmp.diferenca))} vs ${nomeMes(mesAnt)}`);
+  }
+  linhas.push("", "*Por categoria:*", ...cats.map(([cat, v]) => `• ${iconeCategoria(cat)} ${cat}: ${moeda(v)} (${percentual(v, total)})`));
+  return linhas.join("\n");
 }

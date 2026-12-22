@@ -3,8 +3,16 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { chaveNumero, mesmoNumero } from "./numero.ts";
 import { assinaturaValida } from "./assinatura.ts";
-import { acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoSimples, dataFalada, detalhesPagamento, normalizar } from "./texto.ts";
+import {
+  acharPorNome, comandoLaudo, comandoPagamento, comandoResumoClinica, comandoResumoDespesas,
+  comandoSimples, confirmaCriarCategoria, dataFalada, detalhesPagamento, normalizar,
+} from "./texto.ts";
 import { camposFaltando, rascunhoVazio, textoConfirmacao } from "./rascunho.ts";
+import {
+  camposFaltandoDespesa, ehRascunhoDespesa, mesclarDespesa, rascunhoDespesaVazio,
+  textoConfirmacaoDespesa, textoEditarDespesa,
+} from "./rascunho-despesa.ts";
+import { lerJsonExtracao } from "./esquema.ts";
 
 test("número: com e sem o nono dígito são o mesmo (caso real da Meta)", () => {
   assert.ok(mesmoNumero("5531989155575", "553189155575"));
@@ -155,4 +163,77 @@ test("rascunho: pedido de complemento lista o que falta e as opções do cadastr
 test("comando editar", () => {
   assert.equal(comandoSimples("Editar"), "editar");
   assert.equal(comandoSimples("acrescentar"), "editar");
+});
+
+test("comandos de despesas e resumo de despesas", () => {
+  const hoje = "2026-12-22";
+  assert.equal(comandoSimples("/despesas"), "resumo_despesas");
+  assert.equal(comandoSimples("despesas do mês"), "resumo_despesas");
+  assert.deepEqual(comandoResumoDespesas("despesas mês passado", hoje), { mes: "2026-11" });
+  assert.deepEqual(comandoResumoDespesas("despesas de outubro", hoje), { mes: "2026-10" });
+  assert.deepEqual(comandoResumoDespesas("resumo de despesas", hoje), { mes: "2026-12" });
+  // lançamento de despesa não deve virar pedido de resumo
+  assert.equal(comandoResumoDespesas("despesa de 250 reais de combustível hoje", hoje), null);
+  assert.equal(comandoResumoDespesas("despesa dia 31 de dezembro 500 contabilidade repetir 5 vezes", hoje), null);
+  assert.ok(confirmaCriarCategoria("criar categoria"));
+  assert.ok(confirmaCriarCategoria("pode criar"));
+  assert.ok(!confirmaCriarCategoria("Combustível"));
+});
+
+test("rascunho de despesa: categoria existente, categoria nova com confirmação, repetição e situação", () => {
+  const cats = ["Financiamento de máquina", "Combustível", "Manutenção do carro", "Material e insumos", "Outros"];
+  const hoje = "2026-12-22";
+  const base = rascunhoDespesaVazio();
+  assert.ok(ehRascunhoDespesa(base));
+  assert.deepEqual(camposFaltandoDespesa(base), ["descrição", "valor", "categoria"]);
+
+  // Caso 1: categoria que ainda não existe -> pede confirmação e lista as disponíveis
+  const ext1 = lerJsonExtracao(JSON.stringify({
+    fala_de_despesa: true,
+    data: "2026-12-31",
+    despesa_valor: 500,
+    despesa_categoria: "Contabilidade",
+    despesa_descricao: "parcela 1 de contabilidade",
+    despesa_repetir_meses: 5,
+  }));
+  assert.ok(ext1);
+  const r1 = mesclarDespesa(base, ext1, cats);
+  assert.equal(r1.categoria, null);
+  assert.equal(r1.categoria_sugerida, "Contabilidade");
+  assert.equal(r1.pago, false);
+  assert.equal(r1.repetir_meses, 5);
+  assert.equal(camposFaltandoDespesa(r1).length, 1);
+
+  const txt1 = textoConfirmacaoDespesa(r1, hoje, cats);
+  assert.match(txt1, /31\/12\/2026/);
+  assert.match(txt1, /R\$\s?500,00/);
+  assert.match(txt1, /6x no total/);
+  assert.match(txt1, /Situação: A pagar/);
+  assert.match(txt1, /Categorias disponíveis:/);
+  assert.match(txt1, /Criar e usar "Contabilidade"/);
+  assert.doesNotMatch(txt1, /Responda \*SIM\*/);
+
+  // Caso 2: confirma a nova categoria e marca como paga
+  const r2 = { ...r1, categoria: r1.categoria_sugerida, categoria_sugerida: null, categoria_nova: true, pago: true };
+  assert.deepEqual(camposFaltandoDespesa(r2), []);
+  const txt2 = textoConfirmacaoDespesa(r2, hoje, cats);
+  assert.match(txt2, /Contabilidade _\(nova — será criada ao lançar\)_/);
+  assert.match(txt2, /1ª parcela paga/);
+  assert.match(txt2, /Responda \*SIM\*/);
+
+  // Caso 3: categoria existente reconhecida direto
+  const ext3 = lerJsonExtracao(JSON.stringify({
+    fala_de_despesa: true,
+    despesa_valor: 250,
+    despesa_categoria: "combustivel",
+    despesa_descricao: "abastecimento posto Shell",
+    despesa_pago: true,
+  }));
+  assert.ok(ext3);
+  const r3 = mesclarDespesa(rascunhoDespesaVazio(), ext3, cats);
+  assert.equal(r3.categoria, "Combustível");
+  assert.equal(r3.categoria_nova, false);
+  assert.equal(r3.pago, true);
+  assert.deepEqual(camposFaltandoDespesa(r3), []);
+  assert.match(textoEditarDespesa(r3, hoje, cats), /O que quer mudar ou acrescentar/);
 });

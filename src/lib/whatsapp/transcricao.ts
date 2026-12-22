@@ -18,7 +18,7 @@ async function transcreverGemini(bytes: ArrayBuffer, mime: string, dicas: string
   const nomes = dicas.length ? ` Nomes que podem aparecer: ${dicas.slice(0, 60).join(", ")}.` : "";
   const texto = await gerarComGemini({
     partes: [
-      { text: `Transcreva fielmente este áudio em português do Brasil. É um atendimento veterinário de raio-x.${nomes} Escreva os números em algarismos (ex.: "15", não "quinze"). Responda apenas com a transcrição, sem comentários. Se não houver fala, responda vazio.` },
+      { text: `Transcreva fielmente este áudio em português do Brasil. É um comando de gestão de uma clínica/empresa de radiografia veterinária (atendimento de raio-x/ECG ou lançamento de despesa).${nomes} Escreva os números em algarismos (ex.: "15", não "quinze"). Responda apenas com a transcrição, sem comentários. Se não houver fala, responda vazio.` },
       { inlineData: { mimeType: mime.split(";")[0] || "audio/ogg", data: Buffer.from(bytes).toString("base64") } },
     ],
   });
@@ -34,7 +34,7 @@ async function transcreverOpenAI(bytes: ArrayBuffer, mime: string, dicas: string
     form.append("file", new Blob([bytes], { type: mime }), `audio.${ext}`);
     form.append("model", "whisper-1");
     form.append("language", "pt");
-    if (dicas.length) form.append("prompt", `Atendimento veterinário de raio-x. Nomes: ${dicas.slice(0, 60).join(", ")}.`);
+    if (dicas.length) form.append("prompt", `Atendimento veterinário de raio-x ou despesa operacional. Nomes: ${dicas.slice(0, 60).join(", ")}.`);
     const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
       headers: { Authorization: `Bearer ${chave}` },

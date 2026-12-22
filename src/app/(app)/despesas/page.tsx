@@ -120,7 +120,7 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <SeletorMes valor={mes} auto />
-          <ModalBotao rotulo="+ Nova despesa" titulo="Nova despesa"><FormDespesa hoje={hoje} extras={extras} /></ModalBotao>
+          <ModalBotao rotulo="+ Nova despesa" titulo="Nova despesa" fecharFora={false}><FormDespesa hoje={hoje} extras={extras} /></ModalBotao>
         </div>
       </div>
 
@@ -231,7 +231,7 @@ export default async function Despesas({ searchParams }: { searchParams: Promise
                       <td className="whitespace-nowrap font-semibold">{brl(d.valor)}</td>
                       <td className="text-right">
                         <div className="flex flex-wrap items-center justify-end gap-1">
-                          <ModalBotao rotulo="Editar" titulo="Editar despesa" classe="btn-secundario !px-3 !py-1">
+                          <ModalBotao rotulo="Editar" titulo="Editar despesa" classe="btn-secundario !px-3 !py-1" fecharFora={false}>
                             <FormDespesa despesa={d} hoje={hoje} extras={extras} />
                           </ModalBotao>
                           <ExcluirDespesa id={d.id} emSerie={Boolean(d.serie_id)} />

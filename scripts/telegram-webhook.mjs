@@ -45,10 +45,11 @@ if (alvo === "info") {
   }
   console.log("webhook:", await api("setWebhook", { url: alvo, secret_token: segredo, allowed_updates: ["message", "callback_query"], drop_pending_updates: true }));
   console.log("comandos:", await api("setMyCommands", { commands: [
-    { command: "resumo", description: "Resumo de hoje" },
-    { command: "mes", description: "Resumo do mês" },
-    { command: "desfazer", description: "Apaga o último atendimento lançado por aqui" },
-    { command: "cancelar", description: "Cancela o atendimento em andamento" },
+    { command: "resumo", description: "Resumo financeiro de hoje" },
+    { command: "mes", description: "Resumo financeiro do mês" },
+    { command: "despesas", description: "Despesas do mês por categoria" },
+    { command: "desfazer", description: "Apaga o último lançamento feito por aqui" },
+    { command: "cancelar", description: "Cancela o lançamento em andamento" },
     { command: "ajuda", description: "Como usar o bot" },
   ] }));
 }

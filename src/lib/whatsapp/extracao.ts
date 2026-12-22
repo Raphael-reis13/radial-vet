@@ -2,6 +2,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { Rascunho } from "./rascunho.ts";
+import type { RascunhoDespesa } from "./rascunho-despesa.ts";
 import { Esquema, INSTRUCAO_JSON, lerJsonExtracao, montarSistema, type Extracao } from "./esquema.ts";
 import { gerarComGemini } from "./gemini.ts";
 
@@ -10,8 +11,8 @@ export type { Extracao };
 const MODELO = process.env.ANTHROPIC_MODEL || "claude-opus-5-5";
 
 /**
- * Lê uma mensagem (texto, ou áudio já transcrito) e extrai os campos do atendimento.
- * `rascunho` é o atendimento já em andamento: a mensagem pode ser só uma correção ("laudista Bruna").
+ * Lê uma mensagem (texto, ou áudio já transcrito) e extrai os campos de atendimento ou despesa.
+ * `rascunho` é o lançamento já em andamento: a mensagem pode ser só uma correção.
  * Provedor: Gemini (GEMINI_API_KEY, gratuito) se houver chave; senão Claude (ANTHROPIC_API_KEY).
  * IA_PROVEDOR=anthropic força o Claude mesmo havendo chave do Gemini.
  */
@@ -20,7 +21,9 @@ export async function extrairAtendimento(p: {
   hoje: string;
   clinicas: string[];
   laudistas: string[];
-  rascunho: Rascunho | null;
+  categorias?: string[];
+  rascunho: Rascunho | RascunhoDespesa | null;
+  tipoRascunho?: "atendimento" | "despesa" | null;
   /** O que ainda falta no rascunho (ajuda a IA a entender respostas curtas). */
   faltando?: string[];
 }): Promise<Extracao | null> {

@@ -39,6 +39,7 @@ export async function salvarDespesa(_: Estado, f: FormData): Promise<Estado> {
     await supabase.from("categorias_despesa").insert({ nome: categoria }); // ignora erro: já existe ou migração 005 pendente
   }
 
+  const pago = f.get("pago") === "on";
   const campos = { categoria, descricao, valor, observacoes: t(f, "observacoes") };
 
   if (id) {
@@ -52,6 +53,7 @@ export async function salvarDespesa(_: Estado, f: FormData): Promise<Estado> {
       const ids = (grupo ?? []).map((g) => g.id as string);
       const { error: e1 } = await supabase.from("despesas").update(campos).in("id", ids);
       if (e1) return { erro: e1.message };
+      await supabase.from("despesas").update({ pago }).eq("id", id);
       if (data !== atual.data) {
         // a 1ª recebe a nova data e cada seguinte vem um mês depois da anterior
         const resultados = await Promise.all(ids.map((gid, i) => supabase.from("despesas").update({ data: somarMeses(data, i) }).eq("id", gid)));
@@ -62,12 +64,17 @@ export async function salvarDespesa(_: Estado, f: FormData): Promise<Estado> {
       return { ok: `${ids.length} despesa(s) atualizada(s).` };
     }
 
-    const { error } = await supabase.from("despesas").update({ ...campos, data }).eq("id", id);
+    const { error } = await supabase.from("despesas").update({ ...campos, data, pago }).eq("id", id);
     if (error) return { erro: error.message };
   } else {
     const repetir = Math.min(60, Math.max(0, Math.floor(Number(t(f, "repetir_meses") ?? 0)) || 0));
     const serie_id = repetir > 0 ? crypto.randomUUID() : null;
-    const linhas = Array.from({ length: repetir + 1 }, (_, i) => ({ ...campos, data: somarMeses(data, i), serie_id }));
+    const linhas = Array.from({ length: repetir + 1 }, (_, i) => ({
+      ...campos,
+      data: somarMeses(data, i),
+      serie_id,
+      pago: i === 0 ? pago : false,
+    }));
     const { error } = await supabase.from("despesas").insert(linhas);
     if (error) {
       const semColuna = /serie_id/.test(error.message);

@@ -9,7 +9,7 @@ export function normalizar(t: string): string {
     .trim();
 }
 
-export type Comando = "sim" | "nao" | "editar" | "resumo_dia" | "resumo_mes" | "ajuda" | "desfazer" | null;
+export type Comando = "sim" | "nao" | "editar" | "resumo_dia" | "resumo_mes" | "resumo_despesas" | "ajuda" | "desfazer" | null;
 
 /** Comandos curtos que não precisam de IA. */
 export function comandoSimples(texto: string): Comando {
@@ -19,8 +19,37 @@ export function comandoSimples(texto: string): Comando {
   if (["editar", "edita", "corrigir", "alterar", "mudar", "acrescentar", "adicionar"].includes(n)) return "editar";
   if (["resumo", "resumo hoje", "resumo dia", "resumo do dia", "hoje"].includes(n)) return "resumo_dia";
   if (["resumo mes", "resumo do mes", "resumo mensal", "mes"].includes(n)) return "resumo_mes";
+  if (["despesas", "despesa", "resumo despesas", "resumo de despesas", "despesas mes", "despesas do mes"].includes(n)) return "resumo_despesas";
   if (["ajuda", "help", "menu", "oi", "ola", "start", "comecar"].includes(n)) return "ajuda";
   if (["desfazer", "desfaz", "desfazer ultimo", "apagar ultimo", "cancelar ultimo"].includes(n)) return "desfazer";
+  return null;
+}
+
+/** Confirmação por texto para criar a nova categoria sugerida num rascunho de despesa. */
+export function confirmaCriarCategoria(texto: string): boolean {
+  const n = normalizar(texto);
+  return ["criar", "criar categoria", "criar nova", "criar nova categoria", "pode criar", "nova categoria", "criar e usar"].includes(n);
+}
+
+/**
+ * Pedido de resumo de despesas de um mês específico ("despesas mês passado", "despesas de outubro", "resumo de despesas em novembro").
+ * Nunca confunde com lançamento de despesa (que traz valor/reais/descrição de gasto).
+ */
+export function comandoResumoDespesas(texto: string, hoje: string): { mes: string } | null {
+  const n = normalizar(texto);
+  if (!/\bdespesas?\b/.test(n)) return null;
+  if (/\d/.test(n) || /\b(reais|real|valor|parcela|parcelas|repetir|paga|pago|paguei|gasto|combustivel|gasolina|manutencao)\b/.test(n)) return null;
+  const [a, m] = hoje.split("-").map(Number);
+  if (/\b(mes passado|ultimo mes|mes anterior)\b/.test(n)) {
+    return { mes: m === 1 ? `${a - 1}-12` : `${a}-${dois(m - 1)}` };
+  }
+  const idx = MESES_FALADOS.findIndex((x) => new RegExp(`\\b${x}\\b`).test(n));
+  if (idx >= 0) {
+    return { mes: `${idx + 1 > m ? a - 1 : a}-${dois(idx + 1)}` };
+  }
+  if (/\b(resumo|ver|mostrar|listar|total|quais|quanto|mes|atual)\b/.test(n)) {
+    return { mes: hoje.slice(0, 7) };
+  }
   return null;
 }
 
